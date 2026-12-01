@@ -154,6 +154,7 @@ bool Dmod_Initialize( size_t NumIrqs, size_t MaxHandlersPerIrq )
     }
     Dmod_Hlp_InitSearchCache();
     Dmod_Hlp_InitApiLock();
+    Dmod_Hlp_InitLoadLock();
     if( !Dmod_Mgr_BuildSystemModuleList() )
     {
         DMOD_LOG_WARN("Cannot build the list of system modules - built-in APIs will be checked one by one\n");
@@ -169,6 +170,7 @@ bool Dmod_Initialize( size_t NumIrqs, size_t MaxHandlersPerIrq )
 bool Dmod_Deinitialize(void)
 {
     Dmod_Hlp_DeinitSearchCache();
+    Dmod_Hlp_DeinitLoadLock();
     Dmod_Hlp_DeinitApiLock();
     Dmod_Mgr_FreeSystemModuleList();
     Dmod_Irq_Deinit();
@@ -793,7 +795,18 @@ bool Dmod_FindMatch(const char* PartialName, char* outModuleName, size_t MaxLeng
  * 
  * @return True if module was loaded
  */
+static Dmod_Context_t* Dmod_LoadModuleByNameLocked(const char* ModuleName);
+
 Dmod_Context_t* Dmod_LoadModuleByName(const char* ModuleName)
+{
+    /* The check "is it loaded" and the loading are one step (see Dmod_Hlp_InitLoadLock) */
+    bool lock = Dmod_Hlp_LockLoad();
+    Dmod_Context_t* context = Dmod_LoadModuleByNameLocked( ModuleName );
+    Dmod_Hlp_UnlockLoad( lock );
+    return context;
+}
+
+static Dmod_Context_t* Dmod_LoadModuleByNameLocked(const char* ModuleName)
 {
     if( ModuleName == NULL )
     {
@@ -875,7 +888,17 @@ Dmod_Context_t* Dmod_LoadModuleByName(const char* ModuleName)
  * 
  * @return Context pointer if module was loaded successfully, NULL otherwise
  */
+static Dmod_Context_t* Dmod_LoadModuleFromPackageLocked(const char* ModuleName, const char* PackageName);
+
 Dmod_Context_t* Dmod_LoadModuleFromPackage(const char* ModuleName, const char* PackageName)
+{
+    bool lock = Dmod_Hlp_LockLoad();
+    Dmod_Context_t* context = Dmod_LoadModuleFromPackageLocked( ModuleName, PackageName );
+    Dmod_Hlp_UnlockLoad( lock );
+    return context;
+}
+
+static Dmod_Context_t* Dmod_LoadModuleFromPackageLocked(const char* ModuleName, const char* PackageName)
 {
     if( ModuleName == NULL || PackageName == NULL )
     {
