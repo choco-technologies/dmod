@@ -37,6 +37,10 @@ extern void               Dmod_Hlp_InitApiLock( void );
 extern void               Dmod_Hlp_DeinitApiLock( void );
 extern bool               Dmod_Hlp_LockApis( void );
 extern void               Dmod_Hlp_UnlockApis( bool Mutex );
+extern void               Dmod_Hlp_InitLoadLock( void );
+extern void               Dmod_Hlp_DeinitLoadLock( void );
+extern bool               Dmod_Hlp_LockLoad( void );
+extern void               Dmod_Hlp_UnlockLoad( bool Mutex );
 /* Shared immutable snapshot: release with Dmod_Hlp_FreeSearchPathList().
  * Do not append to or modify the returned nodes. */
 extern Dmod_SearchNode_t* Dmod_Hlp_PrepareModulesSearchNodes( void );

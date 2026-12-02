@@ -349,6 +349,43 @@ void Dmod_Hlp_UnlockApis( bool Mutex )
     }
 }
 
+/* Loading a module by name looks whether it is loaded already and, if not, loads it: two tasks that need the same library (two services
+ * started at once by the rules of a device) must not both pass the look - the second one would meet the module loaded half way by the
+ * first one ("module already loaded") and fail. One recursive mutex serializes the loading (a module loads its required modules
+ * from inside of its own loading, hence recursive). Without a mutex of the SAL (no RTOS) there is nothing to wait for. */
+static void* Dmod_LoadMutex = NULL;
+
+void Dmod_Hlp_InitLoadLock( void )
+{
+    if( Dmod_LoadMutex == NULL )
+    {
+        Dmod_LoadMutex = Dmod_Mutex_New( true );
+    }
+}
+
+void Dmod_Hlp_DeinitLoadLock( void )
+{
+    if( Dmod_LoadMutex != NULL )
+    {
+        Dmod_Mutex_Delete( Dmod_LoadMutex );
+        Dmod_LoadMutex = NULL;
+    }
+}
+
+/* Returns whether the mutex was taken: pass it to Dmod_Hlp_UnlockLoad() */
+bool Dmod_Hlp_LockLoad( void )
+{
+    return Dmod_LoadMutex != NULL && Dmod_Mutex_Lock( Dmod_LoadMutex ) == 0;
+}
+
+void Dmod_Hlp_UnlockLoad( bool Mutex )
+{
+    if( Mutex )
+    {
+        Dmod_Mutex_Unlock( Dmod_LoadMutex );
+    }
+}
+
 void Dmod_InvalidateModuleSearchPaths( void )
 {
     if( Dmod_SearchPathsMutex == NULL ) return;
