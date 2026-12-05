@@ -40,10 +40,11 @@ set(DMOD_USE_FASTLZ ON CACHE BOOL "Enable to use the FastLZ compression library"
 # Use the dmcomp library: the "deflate" compression method (the decoder)
 set(DMOD_USE_DMCOMP ON CACHE BOOL "Enable to use the dmcomp library (the deflate compression method)")
 
-# Build the deflate encoder (Dmod_Compression_Pack) of the dmcomp library: for the host tools. It allocates its work memory
-# (~330 kB) with malloc, so by default it is built when DMOD_USE_STDLIB is (a firmware has no malloc of the standard
-# library and nothing to compress for - it gets the decoder only)
-if(DMOD_USE_STDLIB)
+# Build the deflate encoder (Dmod_Compression_Pack) of the dmcomp library: for the host tools and for the modules that pack.
+# It allocates its work memory (~330 kB) with malloc (in a module: from the heap of DMOD), so by default it is built when
+# DMOD_USE_STDLIB is, or in a module (a firmware has no malloc of the standard library and nothing to compress for - it
+# gets the decoder only; the encoder of a module that does not use it is not linked)
+if(DMOD_USE_STDLIB OR DMOD_MODE STREQUAL "DMOD_MODULE")
     set(DMOD_USE_DMCOMP_ENCODER_DEFAULT ON)
 else()
     set(DMOD_USE_DMCOMP_ENCODER_DEFAULT OFF)

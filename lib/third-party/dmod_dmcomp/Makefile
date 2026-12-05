@@ -19,7 +19,9 @@ DMOD_SOURCES=../dmcomp/src/dmcomp_inflate.c\
 		../dmcomp/src/dmcomp_strerror.c\
 		../dmcomp/src/dmcomp_deflate.c
 DMOD_INC_DIRS = $(DMOD_DIR)/lib/third-party/dmod_dmcomp/../dmcomp/include\
-		$(DMOD_DIR)/lib/third-party/dmod_dmcomp/../dmcomp/src
+		$(DMOD_DIR)/lib/third-party/dmod_dmcomp/../dmcomp/src\
+		$(DMOD_DIR)/inc\
+		$(DMOD_BUILD_DIR)
 DMOD_LIBS = 
 DMOD_GEN_HEADERS_IN = 
 DMOD_DEFINITIONS = DMOD_CURRENT_ALLOCATOR="dmod_dmcomp"

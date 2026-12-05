@@ -73,9 +73,9 @@ if (NOT DEFINED DMOD_USE_DMCOMP)
 endif()
 
 if (NOT DEFINED DMOD_USE_DMCOMP_ENCODER)
-    # The encoder allocates its work memory (~330 kB) with malloc: it is for the host. Without the standard library
-    # (a firmware) there is no malloc, and nothing to compress for - only the decoder is built.
-    if (DMOD_USE_STDLIB)
+    # The encoder allocates its work memory (~330 kB) with malloc: it is for the host and for the modules (they take it
+    # from the heap of DMOD). Without the standard library (a firmware) there is no malloc, and nothing to compress for - only the decoder is built.
+    if (DMOD_USE_STDLIB OR DMOD_MODE STREQUAL "DMOD_MODULE")
         set(DMOD_USE_DMCOMP_ENCODER ON)
     else()
         set(DMOD_USE_DMCOMP_ENCODER OFF)
