@@ -37,8 +37,12 @@ target_compile_options(${MODULE_NAME} PRIVATE
 
 if(DMOD_USE_DMCOMP_ENCODER AND DMOD_MODULE)
     target_compile_options(${MODULE_NAME} PRIVATE "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/dmod_dmcomp_alloc.h")
-    # dmod.h (what dmod_inc exports; the target is defined after the libraries)
-    target_include_directories(${MODULE_NAME} PRIVATE ${DMOD_DIR}/inc ${DMOD_BUILD_DIR})
+    # dmod.h: what dmod_inc exports (the SDK defines the target before this library, the full build after it)
+    if(TARGET dmod_inc)
+        target_link_libraries(${MODULE_NAME} PRIVATE dmod_inc)
+    else()
+        target_include_directories(${MODULE_NAME} PRIVATE ${DMOD_DIR}/inc ${DMOD_BUILD_DIR})
+    endif()
 endif()
 
 create_library_makefile(${MODULE_NAME})
