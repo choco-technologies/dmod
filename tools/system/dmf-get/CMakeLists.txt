@@ -3,6 +3,7 @@ find_package(CURL REQUIRED)
 
 dmod_add_tool(dmf-get
     main.c
+    dmf_fs.c
 )
 
 target_link_libraries(dmf-get

@@ -50,15 +50,17 @@ reject view -o out --views-dir "$TEST_DIR/runtime" --screen 800x480
 grep -q '480x272.*320x240' install.log
 cmp source/views/320x240/main.dmv runtime/view/main.dmv
 test "$(cat out/view.dmf)" = 'existing binary'
-# A staged copy failure preserves the previously installed runtime bundle.
-mkdir fail-copy
-cat > fail-copy/cp <<'COPY'
-#!/bin/sh
-case "$*" in *.dmf-get-*) exit 1;; esac
-exec /usr/bin/cp "$@"
-COPY
-chmod +x fail-copy/cp
-PATH="$TEST_DIR/fail-copy:$PATH" reject view -o out --views-dir "$TEST_DIR/runtime" --mini --screen 480x272
+# A failure while the new bundle is staged preserves the previously installed runtime bundle. The staged copy lives
+# beside the destination, so a directory that cannot be written fails it (a user that can write everywhere - root -
+# cannot make one: the check is skipped then).
+chmod 555 runtime
+if ! touch runtime/.writable 2> /dev/null; then
+    reject view -o out --views-dir "$TEST_DIR/runtime" --mini --screen 480x272
+else
+    rm -f runtime/.writable
+    echo "skipped: a directory cannot be made read-only for this user"
+fi
+chmod 755 runtime
 cmp source/views/320x240/main.dmv runtime/view/main.dmv
 test -f runtime/view/small.dmvf
 test ! -e runtime/view/large.dmvf
