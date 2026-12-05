@@ -31,7 +31,7 @@ install(DIRECTORY "${DMOD_DIR}/lib/third-party/FastLZ"
     PATTERN "LICENSE.MIT")
 install(DIRECTORY "${DMOD_DIR}/lib/third-party/dmod_dmcomp"
     DESTINATION "${DMOD_SDK_INSTALL_DIR}/lib/third-party" COMPONENT development
-    FILES_MATCHING PATTERN "CMakeLists.txt")
+    FILES_MATCHING PATTERN "CMakeLists.txt" PATTERN "*.h")
 install(DIRECTORY "${DMOD_DIR}/lib/third-party/dmcomp/src" "${DMOD_DIR}/lib/third-party/dmcomp/include"
     DESTINATION "${DMOD_SDK_INSTALL_DIR}/lib/third-party/dmcomp" COMPONENT development
     FILES_MATCHING PATTERN "*.c" PATTERN "*.h")
