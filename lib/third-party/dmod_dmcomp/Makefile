@@ -22,7 +22,7 @@ DMOD_INC_DIRS = $(DMOD_DIR)/lib/third-party/dmod_dmcomp/../dmcomp/include\
 		$(DMOD_DIR)/lib/third-party/dmod_dmcomp/../dmcomp/src
 DMOD_LIBS = 
 DMOD_GEN_HEADERS_IN = 
-DMOD_DEFINITIONS = DMCOMP_NO_MALLOC;DMOD_CURRENT_ALLOCATOR="dmod_dmcomp"
+DMOD_DEFINITIONS = DMCOMP_NO_MALLOC DMOD_CURRENT_ALLOCATOR="dmod_dmcomp"
 
 # -----------------------------------------------------------------------------
 # 	Initialization of paths
