@@ -33,7 +33,7 @@ int DmfFs_MakeDirs( const char* path );
 /** `rm -rf`: a file or a directory with everything in it; 0 also when there is nothing to remove */
 int DmfFs_RemoveTree( const char* path );
 
-/** `rm -rf <dir>/*`: everything in the directory, the directory stays */
+/** `rm -rf <dir>/` followed by a star: everything in the directory, the directory stays */
 int DmfFs_RemoveContents( const char* dir );
 
 /** `rm -f`: a file; 0 also when it does not exist */
@@ -49,7 +49,7 @@ int DmfFs_CopyTree( const char* source, const char* destination );
 int DmfFs_CopyDir( const char* source, const char* destination );
 
 /**
- * `find <dir> -type f -name '*.<removed>'` removing every file that has a sibling of the same name with the
+ * `find <dir> -type f -name "*.<removed>"` removing every file that has a sibling of the same name with the
  * extension `<kept>` (`a.dmf` next to `a.dmfc`), in the directory and below it.
  */
 int DmfFs_RemoveShadowed( const char* dir, const char* removed, const char* kept );

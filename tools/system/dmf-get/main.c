@@ -13,8 +13,12 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <inttypes.h>
-#include <curl/curl.h>
 #include "dmod.h"
+#if DMOD_MODULE_EN == ON
+#include "dmcurl_compat.h"      /* the module: libcurl's names on top of dmcurl */
+#else
+#include <curl/curl.h>
+#endif
 #include "dmod_manifest.h"
 #include "dmod_dependencies.h"
 #include "dmod_version.h"
@@ -911,7 +915,7 @@ static bool EnsureModuleVisitCapacity(size_t required_capacity) {
         new_capacity *= 2;
     }
 
-    ModuleVisitEntry_t* resized = (ModuleVisitEntry_t*)realloc(
+    ModuleVisitEntry_t* resized = (ModuleVisitEntry_t*)Dmod_Realloc(
         g_module_visit_entries, new_capacity * sizeof(ModuleVisitEntry_t));
     if (!resized) {
         return false;
@@ -1240,8 +1244,7 @@ static bool InstallIcons(const char* extract_dir, const char* dmr_file, const ch
         char parent[1024];
         Dmod_SnPrintf(parent, sizeof(parent), "%s", e.destination);
         char* slash = strrchr(parent, '/');
-        char cmd[2300];
-        if (slash) {
+            if (slash) {
             *slash = '\0';
             if (DmfFs_MakeDirs(parent) != 0) {
                 DMOD_LOG_ERROR("Failed to create the icon directory: %s\n", parent);
@@ -1618,7 +1621,7 @@ static bool CopyConfigurationFile(const char* module_name, const char* config_pa
  * @param license_path Path to the license file
  */
 static void DisplayLicense(const char* license_path) {
-    FILE* file = fopen(license_path, "r");
+    void* file = Dmod_FileOpen(license_path, "r");
     if (!file) {
         DMOD_LOG_ERROR("Failed to open license file: %s\n", license_path);
         return;
@@ -1630,14 +1633,14 @@ static void DisplayLicense(const char* license_path) {
     Dmod_Printf("================================================================================\n");
     
     char buffer[1024];
-    while (fgets(buffer, sizeof(buffer), file)) {
+    while (Dmod_FileReadLine(buffer, sizeof(buffer), file)) {
         Dmod_Printf("%s", buffer);
     }
     
     Dmod_Printf("================================================================================\n");
     Dmod_Printf("\n");
     
-    fclose(file);
+    Dmod_FileClose(file);
 }
 
 /**
@@ -1647,10 +1650,12 @@ static void DisplayLicense(const char* license_path) {
  */
 static bool PromptLicenseAcceptance(void) {
     Dmod_Printf("Do you accept the license terms? [y/N]: ");
-    fflush(stdout);
+#if DMOD_SYSTEM_EN == ON
+    fflush(stdout);     // the SAL of the tool prints through stdio; a module writes to its stream at once
+#endif
     
     char response[10];
-    if (fgets(response, sizeof(response), stdin) == NULL) {
+    if (Dmod_FileReadLine(response, sizeof(response), DMOD_STDIN) == NULL) {
         return false;  // Error reading input
     }
     
@@ -1813,9 +1818,9 @@ static bool InstallViewDirectory(const char* source, const char* destination)
         DmfFs_MakeUniqueDir(prefix, staged, sizeof(staged)) != 0) return false;
     bool ok = DmfFs_CopyTree(source, staged) == 0;
     Dmod_SnPrintf(backup, sizeof(backup), "%s.old", staged);
-    if (ok && exists) ok = rename(destination, backup) == 0;
-    if (ok && rename(staged, destination) != 0) {
-        if (exists) rename(backup, destination);
+    if (ok && exists) ok = Dmod_Rename(destination, backup) == 0;
+    if (ok && Dmod_Rename(staged, destination) != 0) {
+        if (exists) Dmod_Rename(backup, destination);
         ok = false;
     }
     DmfFs_RemoveTree(ok && exists ? backup : staged);
@@ -1994,7 +1999,6 @@ static bool ExtractZipAndFindModule(const char* zip_path, const char* output_dir
         }
         Dmod_Resource_Free(check);
         if (!valid) {
-            char cleanup[1024];
             DmfFs_RemoveTree(extract_dir);
             return false;
         }
@@ -2468,7 +2472,8 @@ static int ProcessModuleDependencies(const char* module_file_path, const char* d
     else if (module_file_path != NULL) {
         DMOD_LOG_INFO("No .dmd file found, checking module for dependencies\n");
         
-        // Initialize Dmod system if not already initialized
+#if DMOD_SYSTEM_EN == ON
+        // Initialize Dmod system if not already initialized (the tool is the system; a module runs inside one)
         static bool dmod_initialized = false;
         if (!dmod_initialized) {
             if (!Dmod_Initialize(0, 0)) {
@@ -2480,6 +2485,7 @@ static int ProcessModuleDependencies(const char* module_file_path, const char* d
         
         // Enable crossplatform mode as required
         Dmod_SetCrossplatformMode(true);
+#endif
         
         // Try to read dependencies from the module file
         Dmod_RequiredModule_t required_modules[DMOD_MAX_REQUIRED_MODULES];
@@ -2905,7 +2911,7 @@ static int ExtractResourceCommand(const char* module_name, const char* module_ve
     }
     Dmod_SnPrintf(zip_path, sizeof(zip_path), "%s/package.zip", resource_dir);
     
-    FILE* zip_file = fopen(zip_path, "wb");
+    void* zip_file = Dmod_FileOpen(zip_path, "wb");
     if (!zip_file) {
         DMOD_LOG_ERROR("Failed to create temporary file: %s\n", zip_path);
         DmfFs_RemoveTree(resource_dir);
@@ -2913,8 +2919,8 @@ static int ExtractResourceCommand(const char* module_name, const char* module_ve
         return 1;
     }
     
-    size_t written = fwrite(download_buffer, 1, download_size, zip_file);
-    fclose(zip_file);
+    size_t written = Dmod_FileWrite(download_buffer, 1, download_size, zip_file);
+    Dmod_FileClose(zip_file);
     
     if (written != download_size) {
         DMOD_LOG_ERROR("Failed to write complete package to temporary file\n");
@@ -3016,17 +3022,17 @@ static bool WriteBuiltinList(void) {
     }
     char list_path[DMOD_RESOURCE_MAX_PATH_LEN + 16];
     Dmod_SnPrintf(list_path, sizeof(list_path), "%s/builtin.dmd", g_builtin_dir);
-    FILE* list = fopen(list_path, "w");
+    void* list = Dmod_FileOpen(list_path, "w");
     if (!list) {
         DMOD_LOG_ERROR("Failed to write the list of the libraries of the system: %s\n", list_path);
         return false;
     }
-    fprintf(list, "# Libraries of the system installed by dmf-get: <module>/lib/lib<module>.a and <module>/include\n");
+    bool ok = Dmod_FPrintf(list, "# Libraries of the system installed by dmf-get: <module>/lib/lib<module>.a and <module>/include\n") >= 0;
     for (size_t i = 0; i < g_builtin_record_count; i++) {
-        fprintf(list, "%s%s%s @builtin\n", g_builtin_records[i].name,
-                g_builtin_records[i].version[0] ? "@" : "", g_builtin_records[i].version);
+        ok = Dmod_FPrintf(list, "%s%s%s @builtin\n", g_builtin_records[i].name,
+                          g_builtin_records[i].version[0] ? "@" : "", g_builtin_records[i].version) >= 0 && ok;
     }
-    bool ok = fclose(list) == 0;
+    Dmod_FileClose(list);
     if (!ok) {
         DMOD_LOG_ERROR("Failed to write the list of the libraries of the system: %s\n", list_path);
     }
@@ -3222,7 +3228,7 @@ static int DownloadModule(const char* module_name, const char* module_version,
                                         final_module_path, sizeof(final_module_path),
                                         dmd_file_path, sizeof(dmd_file_path), screen)) {
                 DMOD_LOG_ERROR("Error: Failed to extract and find module from ZIP\n");
-                remove(output_file);
+                Dmod_FileRemove(output_file);
                 return FinalizeModuleDownload(module_name, module_version, 1, screen);
             }
             // ExtractZipAndFindModule already prints where it was installed
@@ -3235,7 +3241,14 @@ static int DownloadModule(const char* module_name, const char* module_version,
         // Verify architecture matches expected architecture
         if (!already_exists && arch_name != NULL && arch_name[0] != '\0') {
             char package_arch[DMOD_MAX_ARCH_NAME_LENGTH];
+#if DMOD_SYSTEM_EN == ON
             bool arch_read = Dmod_GetFileArchitecture(final_module_path, package_arch, sizeof(package_arch));
+#else
+            // A module cannot read the architecture of a file (the loader does that); the package was chosen by
+            // <arch_name> of the manifest, which is the architecture of this system.
+            bool arch_read = true;
+            Dmod_SnPrintf(package_arch, sizeof(package_arch), "%s", arch_name);
+#endif
             bool arch_valid = arch_read && strcmp(package_arch, arch_name) == 0;
             bool can_use = arch_valid;
             if (!can_use) {
@@ -3249,11 +3262,11 @@ static int DownloadModule(const char* module_name, const char* module_version,
                 DMOD_LOG_INFO("Removing incompatible module file and continuing search: %s\n", final_module_path);
 
                 // Delete the incompatible file
-                remove(final_module_path);
+                Dmod_FileRemove(final_module_path);
                 
                 // Also remove .dmd file if it exists
                 if (dmd_file_path[0] != '\0') {
-                    remove(dmd_file_path);
+                    Dmod_FileRemove(dmd_file_path);
                 }
                 continue;  // Try next entry in manifest
             } 
@@ -3331,7 +3344,9 @@ int main(int argc, char* argv[]) {
     bool no_fallback = false;  // --no-fallback flag to disable public manifest fallback
     
     Dmod_SetLogLevel(Dmod_LogLevel_Info);
+#if DMOD_SYSTEM_EN == ON
     Dmod_SetCrossplatformMode(true);
+#endif
     
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
