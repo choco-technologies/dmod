@@ -1,0 +1,18 @@
+# Resources of the dmf-get module (the package of DMOD_MODE=DMOD_MODULE; the host tool is not packaged)
+
+# === Module files ===
+dmf=./${module}.dmf => ${destination}/${module}.dmf [origin=${dmf_dir}/${module}.dmf]
+dmfc=./${module}.dmfc => ${destination}/${module}.dmfc [origin=${build_dir}/dmfc/${module}.dmfc]
+
+# === Dependencies and version ===
+dmd=./${module}.dmd => ${destination}/${module}.dmd [origin=${dmf_dir}/${module}.dmd]
+version=./${module}_version.txt => ${destination}/${module}_version.txt [origin=${dmf_dir}/${module}_version.txt]
+
+# === Documentation ===
+readme=./README.md => ${destination}/${module}/README.md [origin=${repo_dir}/tools/system/dmf-get/README.md]
+
+# === License ===
+license=./LICENSE => ${destination}/${module}/LICENSE [origin=${repo_dir}/license.md]
+
+# Adding itself
+dmr=./${module}.dmr => ${destination}/${module}/${module}.dmr [origin=${repo_dir}/tools/system/dmf-get/${module}.dmr]

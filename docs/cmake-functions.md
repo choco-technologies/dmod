@@ -303,7 +303,13 @@ dmod_require_builtin(dmespwifi_port dmespwifi_port@${DMOD_MODULE_VERSION})
 
 ### `dmod_add_tool(toolName sources...)`
 
-Creates a system tool executable.
+Creates a tool. The same call builds it in both modes:
+
+- `DMOD_MODE=DMOD_SYSTEM`: an executable of the host, copied to the tools directory and installed to `bin`.
+- `DMOD_MODE=DMOD_MODULE`: an application module that runs on dmodOS (`dmod_add_executable`). Describe it as any module, with
+  the variables set before the call (`DMOD_AUTHOR_NAME`, `DMOD_STACK_SIZE`, `DMOD_PRIORITY`, `DMOD_DMR_PATH`, ...); the version
+  is `DMOD_TOOL_VERSION` (default: the version of dmod). Link what it needs with `dmod_link_modules()`. A tool is built in this
+  mode only when `tools/module/CMakeLists.txt` adds it (today `dmf-get`, which needs dmcurl and dmlibc).
 
 **Parameters:**
 - `toolName` - Name of the tool
