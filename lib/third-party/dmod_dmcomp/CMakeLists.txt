@@ -8,21 +8,19 @@ if(NOT EXISTS "${DMCOMP_DIR}/include/dmcomp.h")
                         "It is a git submodule - run 'git submodule update --init --recursive'.")
 endif()
 
-# The decoder is always there; the encoder (it allocates ~330 kB and is ~10 kB of code) is for the host and for the modules
-# that pack (zip): DMOD_USE_DMCOMP_ENCODER is OFF in a configuration without the standard library, a firmware that only
-# loads modules.
-# In the host (DMOD_SYSTEM) it is part of this library and uses malloc. A module has no malloc, and its memory has to be
-# attributed to the module (DMOD_CURRENT_ALLOCATOR), so there the encoder is a source of the module that links dmod_dmcomp
-# (dmod_dmcomp_deflate.c: the same file with Dmod_Malloc); what the module does not call is dropped by the linker.
+# The decoder is always there; the encoder (it needs ~330 kB of work memory and is ~10 kB of code) is for the host and for
+# the modules that pack (zip): DMOD_USE_DMCOMP_ENCODER is OFF in a configuration without the standard library, a firmware
+# that only loads modules.
+# The library allocates nothing itself (dmcomp_deflate_ws takes the memory from the caller, so a module gives it its own
+# heap and it is charged to the module); dmcomp_deflate, the one with malloc, is for the host only: a module has no malloc.
 add_library(${MODULE_NAME} STATIC
     ../dmcomp/src/dmcomp_inflate.c
     ../dmcomp/src/dmcomp_strerror.c
 )
 if(DMOD_USE_DMCOMP_ENCODER)
+    target_sources(${MODULE_NAME} PRIVATE ../dmcomp/src/dmcomp_deflate.c)
     if(DMOD_MODULE)
-        target_sources(${MODULE_NAME} INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/dmod_dmcomp_deflate.c)
-    else()
-        target_sources(${MODULE_NAME} PRIVATE ../dmcomp/src/dmcomp_deflate.c)
+        target_compile_definitions(${MODULE_NAME} PUBLIC DMCOMP_NO_MALLOC)
     endif()
 else()
     target_compile_definitions(${MODULE_NAME} PUBLIC DMCOMP_NO_ENCODER)
