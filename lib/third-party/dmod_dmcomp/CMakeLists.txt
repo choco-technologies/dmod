@@ -10,13 +10,20 @@ endif()
 
 # The decoder is always there; the encoder (it allocates ~330 kB and is ~10 kB of code) is for the host and for the modules
 # that pack (zip): DMOD_USE_DMCOMP_ENCODER is OFF in a configuration without the standard library, a firmware that only
-# loads modules. A module has no malloc of the standard library: the encoder takes its memory from the heap of DMOD.
+# loads modules.
+# In the host (DMOD_SYSTEM) it is part of this library and uses malloc. A module has no malloc, and its memory has to be
+# attributed to the module (DMOD_CURRENT_ALLOCATOR), so there the encoder is a source of the module that links dmod_dmcomp
+# (dmod_dmcomp_deflate.c: the same file with Dmod_Malloc); what the module does not call is dropped by the linker.
 add_library(${MODULE_NAME} STATIC
     ../dmcomp/src/dmcomp_inflate.c
     ../dmcomp/src/dmcomp_strerror.c
 )
 if(DMOD_USE_DMCOMP_ENCODER)
-    target_sources(${MODULE_NAME} PRIVATE ../dmcomp/src/dmcomp_deflate.c)
+    if(DMOD_MODULE)
+        target_sources(${MODULE_NAME} INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/dmod_dmcomp_deflate.c)
+    else()
+        target_sources(${MODULE_NAME} PRIVATE ../dmcomp/src/dmcomp_deflate.c)
+    endif()
 else()
     target_compile_definitions(${MODULE_NAME} PUBLIC DMCOMP_NO_ENCODER)
 endif()
@@ -34,15 +41,5 @@ target_compile_options(${MODULE_NAME} PRIVATE
     -fdata-sections
     -fno-stack-protector
 )
-
-if(DMOD_USE_DMCOMP_ENCODER AND DMOD_MODULE)
-    target_compile_options(${MODULE_NAME} PRIVATE "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/dmod_dmcomp_alloc.h")
-    # dmod.h: what dmod_inc exports (the SDK defines the target before this library, the full build after it)
-    if(TARGET dmod_inc)
-        target_link_libraries(${MODULE_NAME} PRIVATE dmod_inc)
-    else()
-        target_include_directories(${MODULE_NAME} PRIVATE ${DMOD_DIR}/inc ${DMOD_BUILD_DIR})
-    endif()
-endif()
 
 create_library_makefile(${MODULE_NAME})
