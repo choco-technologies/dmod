@@ -54,6 +54,7 @@
 #define ENV_PACKAGE_DIR "DMOD_PACKAGE_DIR"
 #define ENV_BUILTIN_DIR "DMOD_BUILTIN_DIR"
 #define ENV_CACHE_DIR "DMOD_CACHE_DIR"
+#define ENV_AUTH_HEADER "DMOD_AUTH_HEADER"
 
 // Cache directories
 #define CACHE_MANIFESTS_SUBDIR "manifests"
@@ -724,6 +725,83 @@ static bool ReadLocalFile(const char* path, char** buffer, size_t* size) {
     return true;
 }
 
+/* ---- HTTP authentication header for private registries ------------------
+ * "<url-prefix> <Name: value>", e.g. "https://git.example.com Authorization: token abc".
+ * The header is sent only with requests whose URL starts with the prefix, so a
+ * token for the mirror does not leak to other hosts (e.g. the public GitHub). */
+static const char* g_auth_spec = NULL;      /* the whole spec (argv or the environment) */
+static size_t g_auth_prefix_len = 0;        /* length of the url-prefix in g_auth_spec */
+
+/* libcurl: CURLOPT_HTTPHEADER is an enum value; dmcurl defines it as a macro when it can send headers */
+#if DMOD_MODULE_EN != ON || defined(CURLOPT_HTTPHEADER)
+#define DMF_GET_CAN_SEND_HEADERS 1
+typedef struct curl_slist AuthList_t;
+#else
+typedef void AuthList_t;
+#endif
+
+static bool SetAuthHeader(const char* spec) {
+    const char* space = strchr(spec, ' ');
+    if (!space || space == spec ||
+        (strncmp(spec, "http://", 7) != 0 && strncmp(spec, "https://", 8) != 0)) {
+        DMOD_LOG_ERROR("Error: the authentication header must be '<http(s) url prefix> <Name: value>'\n");
+        return false;
+    }
+    const char* header = space + 1;
+    while (*header == ' ') header++;
+    const char* colon = strchr(header, ':');
+    if (!colon || colon == header || strpbrk(header, "\r\n") != NULL) {
+        DMOD_LOG_ERROR("Error: the authentication header must look like 'Name: value'\n");
+        return false;
+    }
+    g_auth_spec = spec;
+    g_auth_prefix_len = (size_t)(space - spec);
+    return true;
+}
+
+/* The header for the URL or NULL when the URL is not covered by the prefix */
+static const char* AuthHeaderFor(const char* url) {
+    if (!g_auth_spec || strncmp(url, g_auth_spec, g_auth_prefix_len) != 0) {
+        return NULL;
+    }
+    char next = url[g_auth_prefix_len];
+    if (next != '\0' && next != '/' && g_auth_spec[g_auth_prefix_len - 1] != '/') {
+        return NULL;    /* "https://host" must not cover "https://host.evil.com" */
+    }
+    const char* header = g_auth_spec + g_auth_prefix_len;
+    while (*header == ' ') header++;
+    return header;
+}
+
+/* Adds the header to the request when the URL is covered; false if it cannot be sent */
+static bool ApplyAuthHeader(CURL* curl, const char* url, AuthList_t** list) {
+    *list = NULL;
+    const char* header = AuthHeaderFor(url);
+    if (!header) {
+        return true;
+    }
+#ifdef DMF_GET_CAN_SEND_HEADERS
+    *list = curl_slist_append(NULL, header);
+    if (!*list) {
+        return false;
+    }
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, *list);
+    return true;
+#else
+    (void)curl;
+    DMOD_LOG_ERROR("This build of dmcurl cannot send request headers (--auth-header): %s\n", url);
+    return false;
+#endif
+}
+
+static void FreeAuthHeader(AuthList_t* list) {
+#ifdef DMF_GET_CAN_SEND_HEADERS
+    curl_slist_free_all(list);
+#else
+    (void)list;
+#endif
+}
+
 /* The big locals of DownloadWithCurl(): on the heap, not on the stack */
 typedef struct {
     char cache_path[1024];
@@ -774,8 +852,15 @@ static bool DownloadWithCurl(const char* url, char** buffer, size_t* size, void*
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "dmf-get/1.0");
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
+
+    AuthList_t* auth_list;
+    if (!ApplyAuthHeader(curl, url, &auth_list)) {
+        curl_easy_cleanup(curl);
+        return false;
+    }
     
     CURLcode res = curl_easy_perform(curl);
+    FreeAuthHeader(auth_list);
     
     if (res != CURLE_OK) {
         DMOD_LOG_ERROR("curl_easy_perform() failed: %s\n", curl_easy_strerror(res));
@@ -826,8 +911,15 @@ static bool DownloadWithCurlNoCache(const char* url, char** buffer, size_t* size
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "dmf-get/1.0");
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
+
+    AuthList_t* auth_list;
+    if (!ApplyAuthHeader(curl, url, &auth_list)) {
+        curl_easy_cleanup(curl);
+        return false;
+    }
     
     CURLcode res = curl_easy_perform(curl);
+    FreeAuthHeader(auth_list);
     
     if (res != CURLE_OK) {
         DMOD_LOG_ERROR("curl_easy_perform() failed: %s\n", curl_easy_strerror(res));
@@ -2989,6 +3081,11 @@ static void PrintUsage(const char* app_name) {
     Dmod_Printf("  --skip-dmod-ver-check     Skip DMOD version compatibility check\n");
     Dmod_Printf("  --mini                    Install module files, views and explicitly requested licenses\n");
     Dmod_Printf("  --no-fallback             Don't fall back to public manifest if module not found in provided manifest\n");
+    Dmod_Printf("  --auth-header <spec>      Send an HTTP header with the requests to a private registry;\n");
+    Dmod_Printf("                            <spec> = \"<http(s) url prefix> <Name: value>\", e.g.\n");
+    Dmod_Printf("                            \"http://192.168.0.5:3000 Authorization: token <token>\".\n");
+    Dmod_Printf("                            Only URLs starting with the prefix get the header\n");
+    Dmod_Printf("                            (prefer the environment variable: arguments are visible in ps)\n");
     Dmod_Printf("  -y, --yes                 Automatic yes to license prompts (non-interactive mode)\n");
     Dmod_Printf("  -c, --clear-cache         Clear downloaded manifests and packages cache\n");
     Dmod_Printf("  -h, --help                Show this help message\n");
@@ -3006,7 +3103,8 @@ static void PrintUsage(const char* app_name) {
     Dmod_Printf("  %s   License output directory (same as --license-dir)\n", ENV_LICENSE_DIR);
     Dmod_Printf("  %s   Package resource directory (same as --package-dir)\n", ENV_PACKAGE_DIR);
     Dmod_Printf("  %s   Libraries of the system directory (same as --builtin-dir)\n", ENV_BUILTIN_DIR);
-    Dmod_Printf("  %s      Cache directory (default: ~/.cache/dmod/dmf-get)\n\n", ENV_CACHE_DIR);
+    Dmod_Printf("  %s      Cache directory (default: ~/.cache/dmod/dmf-get)\n", ENV_CACHE_DIR);
+    Dmod_Printf("  %s   Same as --auth-header\n\n", ENV_AUTH_HEADER);
     Dmod_Printf("Examples:\n");
     Dmod_Printf("  %s mymodule              # Download latest version\n", app_name);
     Dmod_Printf("  %s install mymodule      # Same as above (install is explicit)\n", app_name);
@@ -3610,6 +3708,12 @@ static int RunCommand(int argc, char* argv[])
     Dmod_SetCrossplatformMode(true);
 #endif
     
+    // The authentication header from the environment (the option overrides it)
+    const char* auth_env = Dmod_GetEnv(ENV_AUTH_HEADER);
+    if (auth_env && auth_env[0] != '\0' && !SetAuthHeader(auth_env)) {
+        return 1;
+    }
+
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
             PrintUsage(argv[0]);
@@ -3801,6 +3905,15 @@ static int RunCommand(int argc, char* argv[])
         }
         else if (strcmp(argv[i], "--no-fallback") == 0) {
             no_fallback = true;
+        }
+        else if (strcmp(argv[i], "--auth-header") == 0) {
+            if (++i >= argc) {
+                DMOD_LOG_ERROR("Error: %s requires an argument\n", argv[i-1]);
+                return 1;
+            }
+            if (!SetAuthHeader(argv[i])) {
+                return 1;
+            }
         }
         else if (strcmp(argv[i], "-y") == 0 || strcmp(argv[i], "--yes") == 0) {
             auto_accept_license = true;
