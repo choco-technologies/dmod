@@ -215,8 +215,8 @@ endif()
 # 						Subdirectories
 # ===========================================================================
 add_subdirectory(scripts)
-add_subdirectory(lib)
 add_subdirectory(inc)
+add_subdirectory(lib)
 add_subdirectory(src)
 if (DMOD_BUILD_TESTS)
 	add_subdirectory(tests)

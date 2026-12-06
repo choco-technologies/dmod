@@ -17,11 +17,13 @@ endif
 DMOD_LIB_NAME=libdmod_dmcomp.a
 DMOD_SOURCES=../dmcomp/src/dmcomp_inflate.c\
 		../dmcomp/src/dmcomp_strerror.c\
-		../dmcomp/src/dmcomp_deflate.c\
-		../dmcomp/src/dmcomp_deflate_malloc.c
+		dmod_dmcomp_alloc.c\
+		../dmcomp/src/dmcomp_deflate.c
 DMOD_INC_DIRS = $(DMOD_DIR)/lib/third-party/dmod_dmcomp/../dmcomp/include\
-		$(DMOD_DIR)/lib/third-party/dmod_dmcomp/../dmcomp/src
-DMOD_LIBS = 
+		$(DMOD_DIR)/lib/third-party/dmod_dmcomp/../dmcomp/src\
+		$(DMOD_DIR)/inc\
+		$(DMOD_BUILD_DIR)
+DMOD_LIBS = dmod_inc
 DMOD_GEN_HEADERS_IN = 
 DMOD_DEFINITIONS = DMOD_CURRENT_ALLOCATOR="dmod_dmcomp"
 

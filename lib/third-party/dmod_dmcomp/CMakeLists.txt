@@ -11,18 +11,20 @@ endif()
 # The decoder is always there; the encoder (it needs ~330 kB of work memory and is ~10 kB of code) is for the host and for
 # the modules that pack (zip): DMOD_USE_DMCOMP_ENCODER is OFF in a configuration without the standard library, a firmware
 # that only loads modules.
-# The encoder allocates nothing itself (dmcomp_deflate_ws takes the memory from the caller, so a module gives it its own
-# heap and it is charged to the module). dmcomp_deflate, the one with malloc, is a file of its own: the host links it, a
-# module that does not call it does not get the reference to malloc.
+# The memory of the encoder (~330 kB) comes from dmcomp_malloc()/dmcomp_free(), which dmcomp defines as weak (malloc and
+# free); here they are defined with the heap of DMOD (dmod_dmcomp_alloc.c), which wins: the host and a module (that has no
+# malloc) get the same, and the memory is charged to "dmod_dmcomp" like the memory of the other libraries of DMOD.
 add_library(${MODULE_NAME} STATIC
     ../dmcomp/src/dmcomp_inflate.c
     ../dmcomp/src/dmcomp_strerror.c
+    dmod_dmcomp_alloc.c
 )
 if(DMOD_USE_DMCOMP_ENCODER)
-    target_sources(${MODULE_NAME} PRIVATE ../dmcomp/src/dmcomp_deflate.c ../dmcomp/src/dmcomp_deflate_malloc.c)
+    target_sources(${MODULE_NAME} PRIVATE ../dmcomp/src/dmcomp_deflate.c)
 else()
     target_compile_definitions(${MODULE_NAME} PUBLIC DMCOMP_NO_ENCODER)
 endif()
+target_link_libraries(${MODULE_NAME} PRIVATE dmod_inc)
 
 target_include_directories(${MODULE_NAME}
     PUBLIC
