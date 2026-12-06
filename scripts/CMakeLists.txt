@@ -1200,9 +1200,12 @@ function(dmod_create_module moduleName version moduleType)
                 )
     endforeach()
 
+    # A module name may have a '-' (dmf-get), which cannot be a part of a macro name
+    string(REPLACE "-" "_" moduleMacroName "${moduleName}")
+
     target_compile_definitions(${moduleName} 
         PUBLIC
-            DMOD_${moduleName}
+            DMOD_${moduleMacroName}
             DMOD_MODE="DMOD_MODULE"
             DMOD_MODULE_NAME="${moduleName}"
             DMOD_MODULE_VERSION="${version}"
