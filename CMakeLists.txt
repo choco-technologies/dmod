@@ -227,7 +227,10 @@ elseif(DMOD_BUILD_DEB)
 	# The loader is part of the host package even when examples are disabled.
 	add_subdirectory(examples/system/dmod_loader)
 endif()
-if (DMOD_BUILD_TOOLS)
+# The profiles of the MCUs switch the tools of the host off. DMOD_BUILD_TOOL_MODULES builds the ones that are modules too
+# (tools/module, see dmod_add_tool) for such a profile.
+option(DMOD_BUILD_TOOL_MODULES "Build the tools that are modules too (DMOD_MODE=DMOD_MODULE)" OFF)
+if (DMOD_BUILD_TOOLS OR (DMOD_MODULE AND DMOD_BUILD_TOOL_MODULES))
 	add_subdirectory(tools)
 endif()
 if (DMOD_BUILD_TEMPLATES)

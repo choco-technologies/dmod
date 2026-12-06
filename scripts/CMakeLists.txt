@@ -1200,9 +1200,12 @@ function(dmod_create_module moduleName version moduleType)
                 )
     endforeach()
 
+    # A module name may have a '-' (dmf-get), which cannot be a part of a macro name
+    string(REPLACE "-" "_" moduleMacroName "${moduleName}")
+
     target_compile_definitions(${moduleName} 
         PUBLIC
-            DMOD_${moduleName}
+            DMOD_${moduleMacroName}
             DMOD_MODE="DMOD_MODULE"
             DMOD_MODULE_NAME="${moduleName}"
             DMOD_MODULE_VERSION="${version}"
@@ -2073,10 +2076,31 @@ function(dmod_require_builtin targetName)
 endfunction()
 
 #
-# Function to create a DMOD system
+# Function to create a DMOD tool
+#
+# Usage:
+#   dmod_add_tool(toolName sources...)
+#
+# DMOD_MODE=DMOD_SYSTEM: an executable of the host (the tools of dmod: dmf-get, todmd, ...), copied to
+#   the tools directory and installed to bin.
+# DMOD_MODE=DMOD_MODULE: the same tool as an application module that runs on dmodOS - see dmod_add_executable().
+#   The module is described the way any module is, by the variables set before the call: DMOD_AUTHOR_NAME,
+#   DMOD_STACK_SIZE, DMOD_PRIORITY, DMOD_DMR_PATH, DMOD_MAL_IMPLS, DMOD_DIF_IMPLS; the version is
+#   DMOD_TOOL_VERSION (default: the version of dmod). Link what the tool needs with dmod_link_modules() and
+#   target_link_libraries() as for a module; a tool that cannot be a module simply is not added in this mode
+#   (see tools/CMakeLists.txt).
 #
 function(dmod_add_tool toolName)
     set(SOURCES ${ARGN})
+
+    if(DMOD_MODULE)
+        if(NOT DEFINED DMOD_TOOL_VERSION)
+            set(DMOD_TOOL_VERSION "${dmod_VERSION_MAJOR}.${dmod_VERSION_MINOR}")
+        endif()
+        dmod_add_executable(${toolName} ${DMOD_TOOL_VERSION} ${SOURCES})
+        target_include_directories(${toolName} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+        return()
+    endif()
 
     add_executable(${toolName} ${SOURCES})
 

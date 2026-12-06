@@ -1,6 +1,9 @@
 if(DMOD_SYSTEM)
     add_subdirectory(lib)
     add_subdirectory(system)
+elseif(DMOD_MODULE)
+    # The tools that are modules too (see dmod_add_tool)
+    add_subdirectory(module)
 endif()
 # The test target can run local-package integration tests once these tools exist.
 if(TARGET check AND TARGET dmf-get AND TARGET mkdmrpkg)

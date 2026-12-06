@@ -13,16 +13,17 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <inttypes.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#include <errno.h>
-#include <dirent.h>
-#include <curl/curl.h>
 #include "dmod.h"
+#if DMOD_MODULE_EN == ON
+#include "dmcurl_compat.h"      /* the module: libcurl's names on top of dmcurl */
+#else
+#include <curl/curl.h>
+#endif
 #include "dmod_manifest.h"
 #include "dmod_dependencies.h"
 #include "dmod_version.h"
 #include "dmod_resource.h"
+#include "dmf_fs.h"
 #include "../../lib/dmod_screen.h"
 
 // Default paths
@@ -341,52 +342,7 @@ typedef struct {
  * @return true if directory exists or was created, false otherwise
  */
 static bool CreateDirectoryRecursive(const char* path) {
-    if (!path) return false;
-    
-    // Check path length
-    size_t path_len = strlen(path);
-    if (path_len >= 2048) {
-        DMOD_LOG_ERROR("Path too long for directory creation: %zu bytes\n", path_len);
-        return false;
-    }
-    
-    // Check if directory already exists
-    struct stat st;
-    if (stat(path, &st) == 0) {
-        if (S_ISDIR(st.st_mode)) {
-            return true;  // Directory already exists
-        }
-        return false;  // Path exists but is not a directory
-    }
-    
-    // Create a mutable copy of the path
-    char tmp[2048];
-    strncpy(tmp, path, sizeof(tmp) - 1);
-    tmp[sizeof(tmp) - 1] = '\0';
-    
-    // Check for truncation
-    if (strlen(path) != strlen(tmp)) {
-        DMOD_LOG_ERROR("Path truncated during directory creation\n");
-        return false;
-    }
-    
-    // Create parent directories first
-    for (char* p = tmp + 1; *p; p++) {
-        if (*p == '/') {
-            *p = '\0';
-            if (mkdir(tmp, 0755) != 0 && errno != EEXIST) {
-                return false;
-            }
-            *p = '/';
-        }
-    }
-    
-    // Create the final directory
-    if (mkdir(tmp, 0755) != 0 && errno != EEXIST) {
-        return false;
-    }
-    
-    return true;
+    return path != NULL && DmfFs_MakeDirs(path) == 0;
 }
 
 /**
@@ -508,7 +464,7 @@ static bool GetCachePath(const char* url, bool is_manifest, char* cache_path, si
  * @return true if file exists in cache, false otherwise
  */
 static bool IsCached(const char* cache_path) {
-    return access(cache_path, F_OK) == 0;
+    return DmfFs_Exists(cache_path);
 }
 
 /**
@@ -525,16 +481,9 @@ static bool LoadFromCache(const char* cache_path, char** buffer, size_t* size) {
         return false;
     }
     
-    // Get file size using fstat (more reliable than fseek/ftell)
-    int fd = fileno((FILE*)file);
-    struct stat st;
-    if (fstat(fd, &st) != 0) {
-        Dmod_FileClose(file);
-        return false;
-    }
-    
-    off_t file_size = st.st_size;
-    if (file_size < 0 || file_size > SIZE_MAX) {
+    // The size comes from the SAL (the file is not a C library FILE in a module)
+    size_t file_size;
+    if (!Dmod_FileSizeToSizeT(Dmod_FileSize(file), &file_size)) {
         Dmod_FileClose(file);
         return false;
     }
@@ -597,57 +546,7 @@ static bool SaveToCache(const char* cache_path, const char* buffer, size_t size)
  * @return true if successful, false otherwise
  */
 static bool RemoveDirectoryContents(const char* dir_path) {
-    DIR* dir = opendir(dir_path);
-    if (!dir) {
-        return false;
-    }
-    
-    struct dirent* entry;
-    bool success = true;
-    
-    while ((entry = readdir(dir)) != NULL) {
-        // Skip . and ..
-        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
-            continue;
-        }
-        
-        // Security: Reject entries with path traversal sequences
-        if (strstr(entry->d_name, "..") != NULL || strchr(entry->d_name, '/') != NULL) {
-            DMOD_LOG_VERBOSE("Skipping suspicious entry: %s\n", entry->d_name);
-            continue;
-        }
-        
-        char file_path[2048];  // Increased buffer size
-        int written = Dmod_SnPrintf(file_path, sizeof(file_path), "%s/%s", dir_path, entry->d_name);
-        
-        // Check for truncation
-        if (written < 0 || written >= (int)sizeof(file_path)) {
-            DMOD_LOG_VERBOSE("Path too long, skipping: %s/%s\n", dir_path, entry->d_name);
-            success = false;
-            continue;
-        }
-        
-        struct stat st;
-        if (stat(file_path, &st) == 0) {
-            if (S_ISDIR(st.st_mode)) {
-                // Recursively remove directory
-                if (!RemoveDirectoryContents(file_path)) {
-                    success = false;
-                }
-                if (rmdir(file_path) != 0) {
-                    success = false;
-                }
-            } else {
-                // Remove file
-                if (unlink(file_path) != 0) {
-                    success = false;
-                }
-            }
-        }
-    }
-    
-    closedir(dir);
-    return success;
+    return DmfFs_RemoveContents(dir_path) == 0;
 }
 
 /**
@@ -738,16 +637,8 @@ static bool ReadLocalFile(const char* path, char** buffer, size_t* size) {
         return false;
     }
 
-    int fd = fileno((FILE*)file);
-    struct stat st;
-    if (fstat(fd, &st) != 0) {
-        DMOD_LOG_ERROR("Cannot stat local file: %s\n", path);
-        Dmod_FileClose(file);
-        return false;
-    }
-
-    off_t file_size = st.st_size;
-    if (file_size < 0 || (uintmax_t)file_size > SIZE_MAX) {
+    size_t file_size;
+    if (!Dmod_FileSizeToSizeT(Dmod_FileSize(file), &file_size)) {
         DMOD_LOG_ERROR("File size invalid or too large: %s\n", path);
         Dmod_FileClose(file);
         return false;
@@ -1024,7 +915,7 @@ static bool EnsureModuleVisitCapacity(size_t required_capacity) {
         new_capacity *= 2;
     }
 
-    ModuleVisitEntry_t* resized = (ModuleVisitEntry_t*)realloc(
+    ModuleVisitEntry_t* resized = (ModuleVisitEntry_t*)Dmod_Realloc(
         g_module_visit_entries, new_capacity * sizeof(ModuleVisitEntry_t));
     if (!resized) {
         return false;
@@ -1345,8 +1236,7 @@ static bool InstallIcons(const char* extract_dir, const char* dmr_file, const ch
         }
         char source[1024];
         Dmod_SnPrintf(source, sizeof(source), "%s/%s", extract_dir, e.source);
-        struct stat info;
-        if (!IsPathSafe(source) || !IsPathSafe(e.destination) || stat(source, &info) != 0 || !S_ISREG(info.st_mode)) {
+        if (!IsPathSafe(source) || !IsPathSafe(e.destination) || !DmfFs_IsFile(source)) {
             DMOD_LOG_ERROR("Invalid or missing icon %s => %s\n", e.source, e.destination);
             failed = true;
             continue;
@@ -1354,18 +1244,15 @@ static bool InstallIcons(const char* extract_dir, const char* dmr_file, const ch
         char parent[1024];
         Dmod_SnPrintf(parent, sizeof(parent), "%s", e.destination);
         char* slash = strrchr(parent, '/');
-        char cmd[2300];
-        if (slash) {
+            if (slash) {
             *slash = '\0';
-            Dmod_SnPrintf(cmd, sizeof(cmd), "mkdir -p \"%s\"", parent);
-            if (system(cmd) != 0) {
+            if (DmfFs_MakeDirs(parent) != 0) {
                 DMOD_LOG_ERROR("Failed to create the icon directory: %s\n", parent);
                 failed = true;
                 continue;
             }
         }
-        Dmod_SnPrintf(cmd, sizeof(cmd), "cp \"%s\" \"%s\"", source, e.destination);
-        if (system(cmd) != 0) {
+        if (DmfFs_CopyFile(source, e.destination) != 0) {
             DMOD_LOG_ERROR("Failed to install the icon %s\n", e.destination);
             failed = true;
             continue;
@@ -1382,35 +1269,29 @@ static bool InstallIcons(const char* extract_dir, const char* dmr_file, const ch
 
 static bool ExtractResourceFromZip(const char* zip_path, const char* output_dir,
                                    const char* module_name, const char* resource_key) {
-    // Create temporary extraction directory in /tmp
+    // Create temporary extraction directory (DMOD_TMP_DIR, TMPDIR or /tmp)
     char extract_dir[512];
-    Dmod_SnPrintf(extract_dir, sizeof(extract_dir), "/tmp/dmod_extract_%s_%d", module_name, (int)getpid());
-    
-    if (Dmod_MakeDir(extract_dir, 0755) != 0) {
-        DMOD_LOG_ERROR("Failed to create temporary directory: %s\n", extract_dir);
+    char extract_name[256];
+    Dmod_SnPrintf(extract_name, sizeof(extract_name), "dmod_extract_%s", module_name);
+    if (DmfFs_MakeTempDir(extract_name, extract_dir, sizeof(extract_dir)) != 0) {
+        DMOD_LOG_ERROR("Failed to create a temporary directory in %s\n", DmfFs_TempDir());
         return false;
     }
     
     // Validate paths for safety
     if (!IsPathSafe(zip_path) || !IsPathSafe(output_dir)) {
         DMOD_LOG_ERROR("Invalid path detected (contains unsafe characters)\n");
-        char rm_cmd[1024];
-        Dmod_SnPrintf(rm_cmd, sizeof(rm_cmd), "rm -rf \"%s\"", extract_dir);
-        system(rm_cmd);
+        DmfFs_RemoveTree(extract_dir);
         return false;
     }
     
     // Use system unzip command
-    char unzip_cmd[1024];
-    Dmod_SnPrintf(unzip_cmd, sizeof(unzip_cmd), "unzip -o -q \"%s\" -d \"%s\"", zip_path, extract_dir);
     
-    int result = system(unzip_cmd);
+    int result = DmfFs_Unzip(zip_path, extract_dir);
     if (result != 0) {
         DMOD_LOG_ERROR("Failed to extract ZIP file: %s\n", zip_path);
         // Clean up temp directory
-        char rm_cmd[1024];
-        Dmod_SnPrintf(rm_cmd, sizeof(rm_cmd), "rm -rf \"%s\"", extract_dir);
-        system(rm_cmd);
+        DmfFs_RemoveTree(extract_dir);
         return false;
     }
     
@@ -1445,9 +1326,7 @@ static bool ExtractResourceFromZip(const char* zip_path, const char* output_dir,
     // The icons of a module are all of its icon resources the screen selects: the .dmr says where each goes
     if (strcmp(resource_key, "icon") == 0) {
         bool icons_ok = dmr_file[0] != '\0' && InstallIcons(extract_dir, dmr_file, output_dir, module_name);
-        char rm_icons_cmd[1024];
-        Dmod_SnPrintf(rm_icons_cmd, sizeof(rm_icons_cmd), "rm -rf \"%s\"", extract_dir);
-        system(rm_icons_cmd);
+        DmfFs_RemoveTree(extract_dir);
         if (dmr_file[0] == '\0') {
             DMOD_LOG_ERROR("%s has no resource file (.dmr), so no icon\n", module_name);
         }
@@ -1501,20 +1380,16 @@ static bool ExtractResourceFromZip(const char* zip_path, const char* output_dir,
     // Validate destination path for safety
     if (!IsPathSafe(destination_path)) {
         DMOD_LOG_ERROR("Invalid destination path detected (contains unsafe characters)\n");
-        char rm_cmd[1024];
-        Dmod_SnPrintf(rm_cmd, sizeof(rm_cmd), "rm -rf \"%s\"", extract_dir);
-        system(rm_cmd);
+        DmfFs_RemoveTree(extract_dir);
         return false;
     }
     
     // Check if source exists
-    struct stat st;
-    if (stat(source_path, &st) != 0) {
+    bool source_is_dir = DmfFs_IsDir(source_path);
+    if (!source_is_dir && !DmfFs_IsFile(source_path)) {
         DMOD_LOG_ERROR("Resource '%s' not found in package at: %s\n", resource_key, source_path);
         // Clean up temp directory
-        char rm_cmd[1024];
-        Dmod_SnPrintf(rm_cmd, sizeof(rm_cmd), "rm -rf \"%s\"", extract_dir);
-        system(rm_cmd);
+        DmfFs_RemoveTree(extract_dir);
         return false;
     }
     
@@ -1523,7 +1398,7 @@ static bool ExtractResourceFromZip(const char* zip_path, const char* output_dir,
     // itself, not a directory - create its parent directory instead of the file
     // path, otherwise a directory would be created where the file should go.
     char mkdir_target[1024];
-    if (S_ISDIR(st.st_mode)) {
+    if (source_is_dir) {
         Dmod_SnPrintf(mkdir_target, sizeof(mkdir_target), "%s", destination_path);
     } else {
         Dmod_SnPrintf(mkdir_target, sizeof(mkdir_target), "%s", destination_path);
@@ -1535,44 +1410,29 @@ static bool ExtractResourceFromZip(const char* zip_path, const char* output_dir,
         }
     }
 
-    char mkdir_cmd[2048];
-    Dmod_SnPrintf(mkdir_cmd, sizeof(mkdir_cmd), "mkdir -p \"%s\"", mkdir_target);
-    int mkdir_result = system(mkdir_cmd);
+    int mkdir_result = DmfFs_MakeDirs(mkdir_target);
     if (mkdir_result != 0) {
         DMOD_LOG_ERROR("Failed to create output directory: %s\n", mkdir_target);
         // Clean up temp directory
-        char rm_cmd[1024];
-        Dmod_SnPrintf(rm_cmd, sizeof(rm_cmd), "rm -rf \"%s\"", extract_dir);
-        system(rm_cmd);
+        DmfFs_RemoveTree(extract_dir);
         return false;
     }
     
     // Copy the resource
-    char cp_cmd[2048];
-    if (S_ISDIR(st.st_mode)) {
-        // For directories, copy contents (not the directory itself) to avoid nested structure
-        Dmod_SnPrintf(cp_cmd, sizeof(cp_cmd), "cp -r \"%s/.\" \"%s\"", source_path, destination_path);
-    } else {
-        // For files, copy the file
-        Dmod_SnPrintf(cp_cmd, sizeof(cp_cmd), "cp \"%s\" \"%s\"", source_path, destination_path);
-    }
-    
-    int cp_result = system(cp_cmd);
+    // A directory is copied by its contents (not the directory itself), to avoid a nested structure
+    int cp_result = source_is_dir ? DmfFs_CopyTree(source_path, destination_path)
+                                             : DmfFs_CopyFile(source_path, destination_path);
     if (cp_result == 0) {
         DMOD_LOG_INFO("Resource '%s' installed successfully to: %s\n", resource_key, destination_path);
     } else {
         DMOD_LOG_ERROR("Failed to install resource '%s'\n", resource_key);
         // Clean up temp directory
-        char rm_cmd[1024];
-        Dmod_SnPrintf(rm_cmd, sizeof(rm_cmd), "rm -rf \"%s\"", extract_dir);
-        system(rm_cmd);
+        DmfFs_RemoveTree(extract_dir);
         return false;
     }
     
     // Clean up temp directory
-    char rm_temp_cmd[1024];
-    Dmod_SnPrintf(rm_temp_cmd, sizeof(rm_temp_cmd), "rm -rf \"%s\"", extract_dir);
-    system(rm_temp_cmd);
+    DmfFs_RemoveTree(extract_dir);
     
     return true;
 }
@@ -1706,9 +1566,7 @@ static bool CopyConfigurationFile(const char* module_name, const char* config_pa
         }
         
         // Create module subdirectory
-        char mkdir_cmd[DMOD_MAX_CMD_LEN];
-        Dmod_SnPrintf(mkdir_cmd, sizeof(mkdir_cmd), "mkdir -p \"%s\"", module_subdir);
-        int mkdir_result = system(mkdir_cmd);
+        int mkdir_result = DmfFs_MakeDirs(module_subdir);
         if (mkdir_result != 0) {
             DMOD_LOG_ERROR("Failed to create module subdirectory: %s\n", module_subdir);
             return false;
@@ -1737,9 +1595,7 @@ static bool CopyConfigurationFile(const char* module_name, const char* config_pa
             return false;
         }
         
-        char mkdir_cmd[DMOD_MAX_CMD_LEN];
-        Dmod_SnPrintf(mkdir_cmd, sizeof(mkdir_cmd), "mkdir -p \"%s\"", dest_parent);
-        int mkdir_result = system(mkdir_cmd);
+        int mkdir_result = DmfFs_MakeDirs(dest_parent);
         if (mkdir_result != 0) {
             DMOD_LOG_ERROR("Failed to create configuration destination directory: %s\n", dest_parent);
             return false;
@@ -1748,10 +1604,8 @@ static bool CopyConfigurationFile(const char* module_name, const char* config_pa
     
     // Copy the configuration file
     // Note: Using system() with validated paths is consistent with the codebase pattern
-    char cp_cmd[DMOD_MAX_CMD_LEN];
-    Dmod_SnPrintf(cp_cmd, sizeof(cp_cmd), "cp \"%s\" \"%s\"", config_source, config_dest);
     
-    int cp_result = system(cp_cmd);
+    int cp_result = DmfFs_CopyFile(config_source, config_dest);
     if (cp_result == 0) {
         DMOD_LOG_INFO("Configuration file copied successfully to: %s\n", config_dest);
         return true;
@@ -1767,7 +1621,7 @@ static bool CopyConfigurationFile(const char* module_name, const char* config_pa
  * @param license_path Path to the license file
  */
 static void DisplayLicense(const char* license_path) {
-    FILE* file = fopen(license_path, "r");
+    void* file = Dmod_FileOpen(license_path, "r");
     if (!file) {
         DMOD_LOG_ERROR("Failed to open license file: %s\n", license_path);
         return;
@@ -1779,14 +1633,14 @@ static void DisplayLicense(const char* license_path) {
     Dmod_Printf("================================================================================\n");
     
     char buffer[1024];
-    while (fgets(buffer, sizeof(buffer), file)) {
+    while (Dmod_FileReadLine(buffer, sizeof(buffer), file)) {
         Dmod_Printf("%s", buffer);
     }
     
     Dmod_Printf("================================================================================\n");
     Dmod_Printf("\n");
     
-    fclose(file);
+    Dmod_FileClose(file);
 }
 
 /**
@@ -1796,10 +1650,12 @@ static void DisplayLicense(const char* license_path) {
  */
 static bool PromptLicenseAcceptance(void) {
     Dmod_Printf("Do you accept the license terms? [y/N]: ");
-    fflush(stdout);
+#if DMOD_SYSTEM_EN == ON
+    fflush(stdout);     // the SAL of the tool prints through stdio; a module writes to its stream at once
+#endif
     
     char response[10];
-    if (fgets(response, sizeof(response), stdin) == NULL) {
+    if (Dmod_FileReadLine(response, sizeof(response), DMOD_STDIN) == NULL) {
         return false;  // Error reading input
     }
     
@@ -1927,12 +1783,7 @@ static void RemoveSkippedModuleFiles(const char* dir, const char* selected_type,
         return;
     }
     
-    char find_cmd[2048];
-    Dmod_SnPrintf(find_cmd, sizeof(find_cmd),
-                  "find \"%s\" -type f -name '*.%s' -exec sh -c "
-                  "'for f; do [ -f \"${f%%.%s}.%s\" ] && rm -f \"$f\"; done; true' sh {} +",
-                  dir, skipped_type, skipped_type, selected_type);
-    if (system(find_cmd) != 0) {
+    if (DmfFs_RemoveShadowed(dir, skipped_type, selected_type) != 0) {
         DMOD_LOG_WARN("Failed to remove .%s files from: %s\n", skipped_type, dir);
     }
 }
@@ -1957,24 +1808,22 @@ static bool RecordViewSelection(const char* destination, const char* screen)
  * partially copied view; a failed copy leaves the previous view intact. */
 static bool InstallViewDirectory(const char* source, const char* destination)
 {
-    char staged[1200], backup[1200], command[2600];
-    struct stat st;
+    char staged[1200], backup[1200], prefix[1200];
     if (!IsPathSafe(source) || !IsPathSafe(destination) || !destination[0] ||
         strcmp(destination, "/") == 0 || strcmp(destination, ".") == 0) return false;
-    bool exists = lstat(destination, &st) == 0;
-    if (exists && !S_ISDIR(st.st_mode)) return false;
-    if (Dmod_SnPrintf(staged, sizeof(staged), "%s.dmf-get-XXXXXX", destination) >= (int)sizeof(staged) ||
-        !mkdtemp(staged)) return false;
-    Dmod_SnPrintf(command, sizeof(command), "cp -r \"%s/.\" \"%s/\"", source, staged);
-    bool ok = system(command) == 0;
+    bool exists = DmfFs_Exists(destination);
+    if (exists && !DmfFs_IsDir(destination)) return false;
+    /* beside the destination: the swap below is a rename, so both stay on one file system */
+    if (Dmod_SnPrintf(prefix, sizeof(prefix), "%s.dmf-get", destination) >= (int)sizeof(prefix) ||
+        DmfFs_MakeUniqueDir(prefix, staged, sizeof(staged)) != 0) return false;
+    bool ok = DmfFs_CopyTree(source, staged) == 0;
     Dmod_SnPrintf(backup, sizeof(backup), "%s.old", staged);
-    if (ok && exists) ok = rename(destination, backup) == 0;
-    if (ok && rename(staged, destination) != 0) {
-        if (exists) rename(backup, destination);
+    if (ok && exists) ok = Dmod_Rename(destination, backup) == 0;
+    if (ok && Dmod_Rename(staged, destination) != 0) {
+        if (exists) Dmod_Rename(backup, destination);
         ok = false;
     }
-    Dmod_SnPrintf(command, sizeof(command), "rm -rf \"%s\"", ok && exists ? backup : staged);
-    system(command);
+    DmfFs_RemoveTree(ok && exists ? backup : staged);
     return ok;
 }
 
@@ -1998,26 +1847,22 @@ static bool ExtractZipAndFindModule(const char* zip_path, const char* output_dir
                                      bool mini_mode, bool auto_accept_license,
                                      char* output_file, size_t output_file_size,
                                      char* output_dmd_file, size_t output_dmd_file_size, const char* screen) {
-    // Create temporary extraction directory in /tmp
+    // Create temporary extraction directory (DMOD_TMP_DIR, TMPDIR or /tmp)
     char extract_dir[512];
-    Dmod_SnPrintf(extract_dir, sizeof(extract_dir), "/tmp/dmod_extract_%s_%d", module_name, (int)getpid());
-    
-    if (Dmod_MakeDir(extract_dir, 0755) != 0) {
-        DMOD_LOG_ERROR("Failed to create temporary directory: %s\n", extract_dir);
+    char extract_name[256];
+    Dmod_SnPrintf(extract_name, sizeof(extract_name), "dmod_extract_%s", module_name);
+    if (DmfFs_MakeTempDir(extract_name, extract_dir, sizeof(extract_dir)) != 0) {
+        DMOD_LOG_ERROR("Failed to create a temporary directory in %s\n", DmfFs_TempDir());
         return false;
     }
     
     // Use system unzip command
-    char unzip_cmd[1024];
-    Dmod_SnPrintf(unzip_cmd, sizeof(unzip_cmd), "unzip -o -q \"%s\" -d \"%s\"", zip_path, extract_dir);
     
-    int result = system(unzip_cmd);
+    int result = DmfFs_Unzip(zip_path, extract_dir);
     if (result != 0) {
         DMOD_LOG_ERROR("Failed to extract ZIP file: %s\n", zip_path);
         // Clean up temp directory
-        char rm_cmd[1024];
-        Dmod_SnPrintf(rm_cmd, sizeof(rm_cmd), "rm -rf \"%s\"", extract_dir);
-        system(rm_cmd);
+        DmfFs_RemoveTree(extract_dir);
         return false;
     }
     
@@ -2028,9 +1873,7 @@ static bool ExtractZipAndFindModule(const char* zip_path, const char* output_dir
     if (!dir) {
         DMOD_LOG_ERROR("Cannot open extracted directory: %s\n", extract_dir);
         // Clean up temp directory
-        char rm_cmd[1024];
-        Dmod_SnPrintf(rm_cmd, sizeof(rm_cmd), "rm -rf \"%s\"", extract_dir);
-        system(rm_cmd);
+        DmfFs_RemoveTree(extract_dir);
         return false;
     }
     
@@ -2140,10 +1983,9 @@ static bool ExtractZipAndFindModule(const char* zip_path, const char* output_dir
                 Dmod_Resource_GetEntry(check, i, &e);
                 if (!e.selected || !e.screen[0] || strcmp(e.key, "views") != 0) continue;     /* (view variants only) */
                 char source[1024];
-                struct stat info;
                 Dmod_SnPrintf(source, sizeof(source), "%s/%s", extract_dir, e.source);
                 if (!IsPathSafe(source) || !IsPathSafe(e.destination) ||
-                    stat(source, &info) != 0 || !S_ISDIR(info.st_mode) ||
+                    !DmfFs_IsDir(source) ||
                     !RecordViewSelection(e.destination, e.screen)) {
                     DMOD_LOG_ERROR("Invalid, missing or conflicting view variant %s\n", e.screen);
                     valid = false;
@@ -2157,9 +1999,7 @@ static bool ExtractZipAndFindModule(const char* zip_path, const char* output_dir
         }
         Dmod_Resource_Free(check);
         if (!valid) {
-            char cleanup[1024];
-            Dmod_SnPrintf(cleanup, sizeof(cleanup), "rm -rf \"%s\"", extract_dir);
-            system(cleanup);
+            DmfFs_RemoveTree(extract_dir);
             return false;
         }
     }
@@ -2168,9 +2008,7 @@ static bool ExtractZipAndFindModule(const char* zip_path, const char* output_dir
     if (!CheckLicenseAcceptance(extract_dir, module_name, output_dir, auto_accept_license)) {
         DMOD_LOG_INFO("Installation cancelled by user\n");
         // Clean up temp directory
-        char rm_cmd[1024];
-        Dmod_SnPrintf(rm_cmd, sizeof(rm_cmd), "rm -rf \"%s\"", extract_dir);
-        system(rm_cmd);
+        DmfFs_RemoveTree(extract_dir);
         return false;
     }
     
@@ -2180,9 +2018,7 @@ static bool ExtractZipAndFindModule(const char* zip_path, const char* output_dir
     if (selected_temp_file[0] == '\0') {
         DMOD_LOG_ERROR("No .dmf or .dmfc file found in ZIP archive\n");
         // Clean up temp directory
-        char rm_cmd[1024];
-        Dmod_SnPrintf(rm_cmd, sizeof(rm_cmd), "rm -rf \"%s\"", extract_dir);
-        system(rm_cmd);
+        DmfFs_RemoveTree(extract_dir);
         return false;
     }
     
@@ -2207,16 +2043,12 @@ static bool ExtractZipAndFindModule(const char* zip_path, const char* output_dir
     Dmod_SnPrintf(dest_path, sizeof(dest_path), "%s/%s", output_dir, filename);
     
     // Copy the file to the destination
-    char cp_cmd[1024];
-    Dmod_SnPrintf(cp_cmd, sizeof(cp_cmd), "cp \"%s\" \"%s\"", selected_temp_file, dest_path);
-    result = system(cp_cmd);
+    result = DmfFs_CopyFile(selected_temp_file, dest_path);
     
     if (result != 0) {
         DMOD_LOG_ERROR("Failed to copy module file to destination\n");
         // Clean up temp directory
-        char rm_cmd[1024];
-        Dmod_SnPrintf(rm_cmd, sizeof(rm_cmd), "rm -rf \"%s\"", extract_dir);
-        system(rm_cmd);
+        DmfFs_RemoveTree(extract_dir);
         return false;
     }
     
@@ -2246,16 +2078,12 @@ static bool ExtractZipAndFindModule(const char* zip_path, const char* output_dir
             resource_install_failed = true;
             continue;
         }
-        struct stat metadata_stat;
-        if (g_package_dir && stat(metadata_path, &metadata_stat) == 0 && !S_ISREG(metadata_stat.st_mode)) {
+        if (g_package_dir && DmfFs_Exists(metadata_path) && !DmfFs_IsFile(metadata_path)) {
             DMOD_LOG_ERROR("Metadata destination is not a regular file: %s\n", metadata_path);
             resource_install_failed = true;
             continue;
         }
-        char cp_metadata_cmd[2048];
-        Dmod_SnPrintf(cp_metadata_cmd, sizeof(cp_metadata_cmd), "cp \"%s\" \"%s\"",
-                     source, metadata_path);
-        if (system(cp_metadata_cmd) != 0) {
+        if (DmfFs_CopyFile(source, metadata_path) != 0) {
             DMOD_LOG_ERROR("Failed to copy metadata to: %s\n", metadata_path);
             if (g_package_dir) resource_install_failed = true;
         } else if (i == 0) {
@@ -2372,8 +2200,8 @@ static bool ExtractZipAndFindModule(const char* zip_path, const char* output_dir
                     }
                     
                     // Check if source is a file or directory
-                    struct stat st;
-                    if (stat(full_source, &st) != 0) {
+                    bool source_is_dir = DmfFs_IsDir(full_source);
+                    if (!source_is_dir && !DmfFs_IsFile(full_source)) {
                         DMOD_LOG_WARN("  Resource source not found: %s\n", full_source);
                         // Packages can declare optional resources (e.g. docs) that
                         // are absent from a release. Keep skipping those as before.
@@ -2383,7 +2211,7 @@ static bool ExtractZipAndFindModule(const char* zip_path, const char* output_dir
                         continue;
                     }
                     
-                    if (g_package_dir && res_entry.is_dmf_dmfc && !S_ISREG(st.st_mode)) {
+                    if (g_package_dir && res_entry.is_dmf_dmfc && source_is_dir) {
                         DMOD_LOG_ERROR("Module resource must be a regular file: %s\n", full_source);
                         resource_install_failed = true;
                         continue;
@@ -2405,9 +2233,7 @@ static bool ExtractZipAndFindModule(const char* zip_path, const char* output_dir
                             continue;
                         }
                         
-                        char mkdir_cmd[2048];
-                        Dmod_SnPrintf(mkdir_cmd, sizeof(mkdir_cmd), "mkdir -p \"%s\"", dest_parent);
-                        int mkdir_result = system(mkdir_cmd);
+                        int mkdir_result = DmfFs_MakeDirs(dest_parent);
                         if (mkdir_result != 0) {
                             DMOD_LOG_ERROR("  Failed to create destination directory: %s\n", dest_parent);
                             if (redirect_license || g_package_dir) resource_install_failed = true;
@@ -2423,21 +2249,15 @@ static bool ExtractZipAndFindModule(const char* zip_path, const char* output_dir
                     }
 
                     // Copy the resource
-                    char cp_res_cmd[2048];
-                    if (S_ISDIR(st.st_mode) && (is_views || redirect_license || g_package_dir)) {
+                    int cp_result;
+                    if (source_is_dir && (is_views || redirect_license || g_package_dir)) {
                         // Copy directory contents so repeated installs do not nest them.
-                        Dmod_SnPrintf(cp_res_cmd, sizeof(cp_res_cmd),
-                                     "mkdir -p \"%s\" && cp -r \"%s/.\" \"%s/\"",
-                                     res_entry.destination, full_source, res_entry.destination);
-                    } else if (S_ISDIR(st.st_mode)) {
-                        Dmod_SnPrintf(cp_res_cmd, sizeof(cp_res_cmd), 
-                                     "cp -r \"%s\" \"%s\"", full_source, res_entry.destination);
+                        cp_result = DmfFs_CopyTree(full_source, res_entry.destination);
+                    } else if (source_is_dir) {
+                        cp_result = DmfFs_CopyDir(full_source, res_entry.destination);
                     } else {
-                        Dmod_SnPrintf(cp_res_cmd, sizeof(cp_res_cmd), 
-                                     "cp \"%s\" \"%s\"", full_source, res_entry.destination);
+                        cp_result = DmfFs_CopyFile(full_source, res_entry.destination);
                     }
-                    
-                    int cp_result = system(cp_res_cmd);
                     if (cp_result == 0) {
                         DMOD_LOG_INFO("  Resource installed successfully\n");
                     } else {
@@ -2461,15 +2281,11 @@ static bool ExtractZipAndFindModule(const char* zip_path, const char* output_dir
         // Validate path for safety
         if (module_dir_len >= 0 && (size_t)module_dir_len < sizeof(module_dir) && IsPathSafe(module_dir)) {
             // Create module directory
-            char mkdir_cmd[2048];
-            Dmod_SnPrintf(mkdir_cmd, sizeof(mkdir_cmd), "mkdir -p \"%s\"", module_dir);
-            int mkdir_result = system(mkdir_cmd);
+            int mkdir_result = DmfFs_MakeDirs(module_dir);
             
             if (mkdir_result == 0) {
                 // Copy all contents from extract_dir to module_dir
-                char cp_all_cmd[2048];
-                Dmod_SnPrintf(cp_all_cmd, sizeof(cp_all_cmd), "cp -r \"%s/.\" \"%s/\"", extract_dir, module_dir);
-                int cp_result = system(cp_all_cmd);
+                int cp_result = DmfFs_CopyTree(extract_dir, module_dir);
                 
                 if (cp_result == 0) {
                     // Drop module files of the non-selected type (dmf or dmfc)
@@ -2490,13 +2306,9 @@ static bool ExtractZipAndFindModule(const char* zip_path, const char* output_dir
     }
     
     // Clean up: remove ZIP file and temp directory
-    char rm_zip_cmd[1024];
-    Dmod_SnPrintf(rm_zip_cmd, sizeof(rm_zip_cmd), "rm -f \"%s\"", zip_path);
-    system(rm_zip_cmd);
+    DmfFs_RemoveFile(zip_path);
     
-    char rm_temp_cmd[1024];
-    Dmod_SnPrintf(rm_temp_cmd, sizeof(rm_temp_cmd), "rm -rf \"%s\"", extract_dir);
-    system(rm_temp_cmd);
+    DmfFs_RemoveTree(extract_dir);
     
     if (resource_install_failed) {
         return false;
@@ -2660,7 +2472,8 @@ static int ProcessModuleDependencies(const char* module_file_path, const char* d
     else if (module_file_path != NULL) {
         DMOD_LOG_INFO("No .dmd file found, checking module for dependencies\n");
         
-        // Initialize Dmod system if not already initialized
+#if DMOD_SYSTEM_EN == ON
+        // Initialize Dmod system if not already initialized (the tool is the system; a module runs inside one)
         static bool dmod_initialized = false;
         if (!dmod_initialized) {
             if (!Dmod_Initialize(0, 0)) {
@@ -2672,6 +2485,7 @@ static int ProcessModuleDependencies(const char* module_file_path, const char* d
         
         // Enable crossplatform mode as required
         Dmod_SetCrossplatformMode(true);
+#endif
         
         // Try to read dependencies from the module file
         Dmod_RequiredModule_t required_modules[DMOD_MAX_REQUIRED_MODULES];
@@ -3086,26 +2900,33 @@ static int ExtractResourceCommand(const char* module_name, const char* module_ve
     }
     
     // Save to temporary file
-    char zip_path[512];
-    Dmod_SnPrintf(zip_path, sizeof(zip_path), "/tmp/dmod_resource_%s_%d.zip", module_name, (int)getpid());
+    char resource_dir[512];
+    char resource_name[256];
+    char zip_path[600];
+    Dmod_SnPrintf(resource_name, sizeof(resource_name), "dmod_resource_%s", module_name);
+    if (DmfFs_MakeTempDir(resource_name, resource_dir, sizeof(resource_dir)) != 0) {
+        DMOD_LOG_ERROR("Failed to create a temporary directory in %s\n", DmfFs_TempDir());
+        Dmod_Free(download_buffer);
+        return 1;
+    }
+    Dmod_SnPrintf(zip_path, sizeof(zip_path), "%s/package.zip", resource_dir);
     
-    FILE* zip_file = fopen(zip_path, "wb");
+    void* zip_file = Dmod_FileOpen(zip_path, "wb");
     if (!zip_file) {
         DMOD_LOG_ERROR("Failed to create temporary file: %s\n", zip_path);
+        DmfFs_RemoveTree(resource_dir);
         Dmod_Free(download_buffer);
         return 1;
     }
     
-    size_t written = fwrite(download_buffer, 1, download_size, zip_file);
-    fclose(zip_file);
+    size_t written = Dmod_FileWrite(download_buffer, 1, download_size, zip_file);
+    Dmod_FileClose(zip_file);
     
     if (written != download_size) {
         DMOD_LOG_ERROR("Failed to write complete package to temporary file\n");
         Dmod_Free(download_buffer);
         // Clean up incomplete file
-        char rm_cmd[1024];
-        Dmod_SnPrintf(rm_cmd, sizeof(rm_cmd), "rm -f \"%s\"", zip_path);
-        system(rm_cmd);
+        DmfFs_RemoveTree(resource_dir);
         return 1;
     }
     
@@ -3117,9 +2938,7 @@ static int ExtractResourceCommand(const char* module_name, const char* module_ve
     bool success = ExtractResourceFromZip(zip_path, output_dir, module_name, resource_key);
     
     // Clean up zip file
-    char rm_cmd[1024];
-    Dmod_SnPrintf(rm_cmd, sizeof(rm_cmd), "rm -f \"%s\"", zip_path);
-    system(rm_cmd);
+    DmfFs_RemoveTree(resource_dir);
     
     if (!success) {
         DMOD_LOG_ERROR("Failed to extract %s from package\n", resource_key);
@@ -3203,17 +3022,17 @@ static bool WriteBuiltinList(void) {
     }
     char list_path[DMOD_RESOURCE_MAX_PATH_LEN + 16];
     Dmod_SnPrintf(list_path, sizeof(list_path), "%s/builtin.dmd", g_builtin_dir);
-    FILE* list = fopen(list_path, "w");
+    void* list = Dmod_FileOpen(list_path, "w");
     if (!list) {
         DMOD_LOG_ERROR("Failed to write the list of the libraries of the system: %s\n", list_path);
         return false;
     }
-    fprintf(list, "# Libraries of the system installed by dmf-get: <module>/lib/lib<module>.a and <module>/include\n");
+    bool ok = Dmod_FPrintf(list, "# Libraries of the system installed by dmf-get: <module>/lib/lib<module>.a and <module>/include\n") >= 0;
     for (size_t i = 0; i < g_builtin_record_count; i++) {
-        fprintf(list, "%s%s%s @builtin\n", g_builtin_records[i].name,
-                g_builtin_records[i].version[0] ? "@" : "", g_builtin_records[i].version);
+        ok = Dmod_FPrintf(list, "%s%s%s @builtin\n", g_builtin_records[i].name,
+                          g_builtin_records[i].version[0] ? "@" : "", g_builtin_records[i].version) >= 0 && ok;
     }
-    bool ok = fclose(list) == 0;
+    Dmod_FileClose(list);
     if (!ok) {
         DMOD_LOG_ERROR("Failed to write the list of the libraries of the system: %s\n", list_path);
     }
@@ -3409,7 +3228,7 @@ static int DownloadModule(const char* module_name, const char* module_version,
                                         final_module_path, sizeof(final_module_path),
                                         dmd_file_path, sizeof(dmd_file_path), screen)) {
                 DMOD_LOG_ERROR("Error: Failed to extract and find module from ZIP\n");
-                remove(output_file);
+                Dmod_FileRemove(output_file);
                 return FinalizeModuleDownload(module_name, module_version, 1, screen);
             }
             // ExtractZipAndFindModule already prints where it was installed
@@ -3422,7 +3241,14 @@ static int DownloadModule(const char* module_name, const char* module_version,
         // Verify architecture matches expected architecture
         if (!already_exists && arch_name != NULL && arch_name[0] != '\0') {
             char package_arch[DMOD_MAX_ARCH_NAME_LENGTH];
+#if DMOD_SYSTEM_EN == ON
             bool arch_read = Dmod_GetFileArchitecture(final_module_path, package_arch, sizeof(package_arch));
+#else
+            // A module cannot read the architecture of a file (the loader does that); the package was chosen by
+            // <arch_name> of the manifest, which is the architecture of this system.
+            bool arch_read = true;
+            Dmod_SnPrintf(package_arch, sizeof(package_arch), "%s", arch_name);
+#endif
             bool arch_valid = arch_read && strcmp(package_arch, arch_name) == 0;
             bool can_use = arch_valid;
             if (!can_use) {
@@ -3436,11 +3262,11 @@ static int DownloadModule(const char* module_name, const char* module_version,
                 DMOD_LOG_INFO("Removing incompatible module file and continuing search: %s\n", final_module_path);
 
                 // Delete the incompatible file
-                remove(final_module_path);
+                Dmod_FileRemove(final_module_path);
                 
                 // Also remove .dmd file if it exists
                 if (dmd_file_path[0] != '\0') {
-                    remove(dmd_file_path);
+                    Dmod_FileRemove(dmd_file_path);
                 }
                 continue;  // Try next entry in manifest
             } 
@@ -3518,7 +3344,9 @@ int main(int argc, char* argv[]) {
     bool no_fallback = false;  // --no-fallback flag to disable public manifest fallback
     
     Dmod_SetLogLevel(Dmod_LogLevel_Info);
+#if DMOD_SYSTEM_EN == ON
     Dmod_SetCrossplatformMode(true);
+#endif
     
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
@@ -4061,7 +3889,7 @@ int main(int argc, char* argv[]) {
     // "builtin": only the libraries of the system that the modules need. The modules are installed to a temporary directory - their
     // .dmd files are in their packages - and removed at the end; the output directory is the directory of the libraries
     bool builtin_command = command && strcmp(command, "builtin") == 0;
-    char builtin_staging_dir[] = "/tmp/dmf-get-builtin-XXXXXX";
+    char builtin_staging_dir[512];
     char default_builtin_dir[1024];
     if (builtin_command) {
         if (output_dir) {
@@ -4076,7 +3904,7 @@ int main(int argc, char* argv[]) {
             curl_global_cleanup();
             return 1;
         }
-        if (!mkdtemp(builtin_staging_dir)) {
+        if (DmfFs_MakeTempDir("dmf-get-builtin", builtin_staging_dir, sizeof(builtin_staging_dir)) != 0) {
             DMOD_LOG_ERROR("Error: Failed to create a temporary directory for the modules\n");
             curl_global_cleanup();
             return 1;
@@ -4093,7 +3921,7 @@ int main(int argc, char* argv[]) {
                           strlen(g_builtin_dir) >= DMOD_RESOURCE_MAX_PATH_LEN)) {
         DMOD_LOG_ERROR("Error: --builtin-dir requires a non-empty, safe path shorter than %d characters\n",
                        DMOD_RESOURCE_MAX_PATH_LEN);
-        if (builtin_command) rmdir(builtin_staging_dir);
+        if (builtin_command) Dmod_RemoveDir(builtin_staging_dir);
         curl_global_cleanup();
         return 1;
     }
@@ -4135,9 +3963,7 @@ int main(int argc, char* argv[]) {
     }
     
     if (g_package_dir) {
-        char mkdir_cmd[DMOD_MAX_CMD_LEN];
-        Dmod_SnPrintf(mkdir_cmd, sizeof(mkdir_cmd), "mkdir -p \"%s\"", g_package_dir);
-        if (system(mkdir_cmd) != 0) {
+        if (DmfFs_MakeDirs(g_package_dir) != 0) {
             DMOD_LOG_ERROR("Failed to create package directory: %s\n", g_package_dir);
             curl_global_cleanup();
             return 1;
@@ -4445,9 +4271,7 @@ int main(int argc, char* argv[]) {
     }
     if (builtin_command) {
         Dmod_Printf("Libraries of the system: %zu (listed in %s/builtin.dmd)\n", g_builtin_record_count, g_builtin_dir);
-        char rm_cmd[1024];
-        Dmod_SnPrintf(rm_cmd, sizeof(rm_cmd), "rm -rf \"%s\"", builtin_staging_dir);
-        if (system(rm_cmd) != 0) {
+        if (DmfFs_RemoveTree(builtin_staging_dir) != 0) {
             DMOD_LOG_WARN("Failed to remove the temporary directory %s\n", builtin_staging_dir);
         }
     }
