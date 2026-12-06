@@ -137,8 +137,8 @@ macro(dmod_setup_external_module)
 		configure_file(${DMOD_DIR}/dmod-config.h.in ${CMAKE_CURRENT_BINARY_DIR}/dmod-config.h)
 
 		# Add dmod library subdirectories
-		add_subdirectory(${DMOD_DIR}/lib ${CMAKE_CURRENT_BINARY_DIR}/dmod_lib)
 		add_subdirectory(${DMOD_DIR}/inc ${CMAKE_CURRENT_BINARY_DIR}/dmod_inc)
+		add_subdirectory(${DMOD_DIR}/lib ${CMAKE_CURRENT_BINARY_DIR}/dmod_lib)
 		add_subdirectory(${DMOD_DIR}/src ${CMAKE_CURRENT_BINARY_DIR}/dmod_src)
 		
 		# Create the dmod interface library target
