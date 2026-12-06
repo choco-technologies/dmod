@@ -40,7 +40,7 @@ if(DMOD_MODULE)
 
     # ---- The command: only calls the library ----
     # (its stack is the one the library runs on: it is the stack of the command)
-    set(DMOD_STACK_SIZE     8192)
+    set(DMOD_STACK_SIZE     16384)
     set(DMOD_DMR_PATH       ${CMAKE_CURRENT_SOURCE_DIR}/dmf-get.dmr)
     dmod_add_tool(dmf-get
         main.c
