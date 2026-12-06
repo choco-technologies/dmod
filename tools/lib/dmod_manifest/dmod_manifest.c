@@ -50,6 +50,7 @@ struct Dmod_ManifestContext {
     Dmod_SemanticVersion_t current_dmod_version; /**< Current DMOD version for entries */
     bool has_dmod_version;               /**< Whether current_dmod_version is set */
     Dmod_ModuleVersionsNode_t* module_versions; /**< List of available versions per module */
+    char base_url[DMOD_MANIFEST_MAX_URL_LEN];   /**< URL of the manifest being parsed (for relative links) */
 };
 
 /**
@@ -81,6 +82,73 @@ static char* ConvertToArchName(const char* tools_name) {
     *dst = '\0';
     
     return arch_name;
+}
+
+/**
+ * @brief Make a URL found in a manifest absolute
+ *
+ * A link without a scheme ("://") is relative to the URL of the manifest
+ * that contains it: "x.dmm" and "../x.dmm" are resolved against the
+ * directory of the manifest, "/x.dmm" against its host. Absolute links
+ * and manifests that were not downloaded (no base URL) are left as they are.
+ *
+ * @param ctx Manifest context
+ * @param url Buffer with the URL, resolved in place
+ * @param size Size of the buffer
+ * @return true on success, false if the result does not fit
+ */
+static bool ResolveRelativeUrl(const Dmod_ManifestContext_t* ctx, char* url, size_t size) {
+    const char* base = ctx->base_url;
+    const char* scheme_end = strstr(base, "://");
+
+    if (!scheme_end || strstr(url, "://") != NULL) {
+        return true;
+    }
+
+    const char* host = scheme_end + 3;
+    const char* path = strchr(host, '/');
+    size_t path_start = path ? (size_t)(path - base) : strlen(base);
+    // The directory part of the base: everything up to and including the last '/'
+    size_t dir_len = path_start;
+    for (size_t i = path_start; base[i] != '\0' && base[i] != '?' && base[i] != '#'; i++) {
+        if (base[i] == '/') dir_len = i + 1;
+    }
+
+    char result[DMOD_MANIFEST_MAX_URL_LEN];
+    const char* rel = url;
+    size_t prefix_len;
+
+    if (rel[0] == '/') {
+        prefix_len = path_start;
+    } else {
+        prefix_len = dir_len;
+        while (true) {
+            if (strncmp(rel, "./", 2) == 0) {
+                rel += 2;
+            } else if (strncmp(rel, "../", 3) == 0 && prefix_len > path_start + 1) {
+                rel += 3;
+                prefix_len--; // drop the trailing '/'
+                while (prefix_len > path_start + 1 && base[prefix_len - 1] != '/') prefix_len--;
+            } else {
+                break;
+            }
+        }
+    }
+
+    bool need_slash = (rel[0] != '/' && (prefix_len == 0 || base[prefix_len - 1] != '/'));
+    if (prefix_len + (need_slash ? 1 : 0) + strlen(rel) + 1 > sizeof(result)) {
+        return false;
+    }
+    memcpy(result, base, prefix_len);
+    size_t pos = prefix_len;
+    if (need_slash) result[pos++] = '/';
+    strcpy(result + pos, rel);
+
+    if (strlen(result) + 1 > size) {
+        return false;
+    }
+    strcpy(url, result);
+    return true;
 }
 
 /**
@@ -278,7 +346,8 @@ static bool ParseLine(Dmod_ManifestContext_t* ctx, char* line) {
         url_start = TrimWhitespace(url_start);
         
         char url[DMOD_MANIFEST_MAX_URL_LEN];
-        if (!SubstituteVariables(ctx, url_start, url, sizeof(url), NULL)) {
+        if (!SubstituteVariables(ctx, url_start, url, sizeof(url), NULL) ||
+            !ResolveRelativeUrl(ctx, url, sizeof(url))) {
             Dmod_SnPrintf(ctx->error, sizeof(ctx->error), "URL too long in $include: %s", url_start);
             return false;
         }
@@ -460,7 +529,8 @@ static bool ParseLine(Dmod_ManifestContext_t* ctx, char* line) {
                 strncpy(node->entry.version, ver->version, sizeof(node->entry.version) - 1);
                 node->entry.version[sizeof(node->entry.version) - 1] = '\0';
                 
-                if (!SubstituteVariables(ctx, url_raw, node->entry.url, sizeof(node->entry.url), ver->version)) {
+                if (!SubstituteVariables(ctx, url_raw, node->entry.url, sizeof(node->entry.url), ver->version) ||
+                    !ResolveRelativeUrl(ctx, node->entry.url, sizeof(node->entry.url))) {
                     Dmod_Free(node);
                     // Clean up temporary list on error
                     while (temp_head) {
@@ -520,7 +590,8 @@ static bool ParseLine(Dmod_ManifestContext_t* ctx, char* line) {
     strncpy(node->entry.version, version, sizeof(node->entry.version) - 1);
     node->entry.version[sizeof(node->entry.version) - 1] = '\0';
     
-    if (!SubstituteVariables(ctx, url_raw, node->entry.url, sizeof(node->entry.url), version)) {
+    if (!SubstituteVariables(ctx, url_raw, node->entry.url, sizeof(node->entry.url), version) ||
+        !ResolveRelativeUrl(ctx, node->entry.url, sizeof(node->entry.url))) {
         Dmod_SnPrintf(ctx->error, sizeof(ctx->error), "URL too long after substitution: %s", url_raw);
         Dmod_Free(node);
         return false;
@@ -742,8 +813,18 @@ bool Dmod_Manifest_ParseUrl(Dmod_ManifestContext_t* ctx, const char* url) {
         return false;
     }
     
+    // Links of this manifest are relative to its own URL (and to the previous
+    // base again after an included manifest is done)
+    char previous_base[DMOD_MANIFEST_MAX_URL_LEN];
+    strncpy(previous_base, ctx->base_url, sizeof(previous_base) - 1);
+    previous_base[sizeof(previous_base) - 1] = '\0';
+    strncpy(ctx->base_url, url, sizeof(ctx->base_url) - 1);
+    ctx->base_url[sizeof(ctx->base_url) - 1] = '\0';
+
     bool result = Dmod_Manifest_Parse(ctx, content);
     Dmod_Free(content);
+
+    strcpy(ctx->base_url, previous_base);
     
     return result;
 }
