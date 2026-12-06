@@ -810,4 +810,124 @@ TEST_F(DmodSnPrintfTest, SnPrintfZeroPadFloat)
     ASSERT_STREQ(buffer, "00003.14");
 }
 
+// ===============================================================
+//        Tests for the '*' width and '.*' precision (Dmod_SnPrintf_Impl)
+// ===============================================================
+
+/**
+ * @brief Test for Dmod_SnPrintf_Impl with the '*' width on %d
+ */
+TEST_F(DmodSnPrintfTest, SnPrintfImplStarWidthDecimal)
+{
+    char buffer[32];
+    int result = Dmod_SnPrintf_Impl(buffer, sizeof(buffer), "[%*d]", 5, 42);
+
+    ASSERT_EQ(result, 7);
+    ASSERT_STREQ(buffer, "[   42]");
+}
+
+/**
+ * @brief Test for Dmod_SnPrintf_Impl with the '*' width on %zu - the exact
+ *        pattern of the memory tool's per-heap column (" %*zu")
+ */
+TEST_F(DmodSnPrintfTest, SnPrintfImplStarWidthSizeT)
+{
+    char buffer[32];
+    int result = Dmod_SnPrintf_Impl(buffer, sizeof(buffer), " %*zu", 10, (size_t)36924);
+
+    ASSERT_EQ(result, 11);
+    ASSERT_STREQ(buffer, "      36924");
+}
+
+/**
+ * @brief Test for Dmod_SnPrintf_Impl with the '*' width and the '0' flag
+ *        (zero-padding works with a width taken from an argument)
+ */
+TEST_F(DmodSnPrintfTest, SnPrintfImplStarWidthZeroPad)
+{
+    char buffer[32];
+    int result = Dmod_SnPrintf_Impl(buffer, sizeof(buffer), "[%0*zu]", 6, (size_t)42);
+
+    ASSERT_EQ(result, 8);
+    ASSERT_STREQ(buffer, "[000042]");
+}
+
+/**
+ * @brief Test that a negative '*' width left-aligns the field, the same as
+ *        the '-' flag (standard printf)
+ */
+TEST_F(DmodSnPrintfTest, SnPrintfImplStarWidthNegativeLeftAligns)
+{
+    char buffer[32];
+    int result = Dmod_SnPrintf_Impl(buffer, sizeof(buffer), "[%*d|", -5, 42);
+
+    ASSERT_EQ(result, 7);
+    ASSERT_STREQ(buffer, "[42   |");
+}
+
+/**
+ * @brief Test for Dmod_SnPrintf_Impl with the '*' width on %s
+ */
+TEST_F(DmodSnPrintfTest, SnPrintfImplStarWidthString)
+{
+    char buffer[32];
+    int result = Dmod_SnPrintf_Impl(buffer, sizeof(buffer), "[%*s]", 6, "ab");
+
+    ASSERT_EQ(result, 8);
+    ASSERT_STREQ(buffer, "[    ab]");
+}
+
+/**
+ * @brief Test for Dmod_SnPrintf_Impl with the '*' width and the '.*'
+ *        precision on %s - the exact pattern of the memory tool's column
+ *        header (" %*.*s"): the precision truncates, the width pads
+ */
+TEST_F(DmodSnPrintfTest, SnPrintfImplStarWidthStarPrecisionString)
+{
+    char buffer[32];
+    int result = Dmod_SnPrintf_Impl(buffer, sizeof(buffer), "[%*.*s]", 8, 3, "abcdef");
+
+    ASSERT_EQ(result, 10);
+    ASSERT_STREQ(buffer, "[     abc]");
+}
+
+/**
+ * @brief Test that '.*' precision truncates %s, and that a negative
+ *        precision argument is taken as if the precision had been omitted
+ *        (standard printf)
+ */
+TEST_F(DmodSnPrintfTest, SnPrintfImplStarPrecisionString)
+{
+    char buffer[32];
+    int result = Dmod_SnPrintf_Impl(buffer, sizeof(buffer), "[%.*s]", 3, "abcdef");
+
+    ASSERT_EQ(result, 5);
+    ASSERT_STREQ(buffer, "[abc]");
+
+    result = Dmod_SnPrintf_Impl(buffer, sizeof(buffer), "[%.*s]", -1, "abcdef");
+
+    ASSERT_EQ(result, 8);
+    ASSERT_STREQ(buffer, "[abcdef]");
+}
+
+/**
+ * @brief Test that a width taken from an argument is capped at the maximum
+ *        field width, like the width digits are
+ */
+TEST_F(DmodSnPrintfTest, SnPrintfImplStarWidthCapped)
+{
+    char buffer[1040];
+    int result = Dmod_SnPrintf_Impl(buffer, sizeof(buffer), "[%*d]", 5000, 1);
+
+    // The width is capped at 1024: "[" + 1023 spaces + "1" + "]"
+    ASSERT_EQ(result, 1026);
+    ASSERT_EQ(buffer[0], '[');
+    ASSERT_EQ(buffer[1024], '1');
+    ASSERT_EQ(buffer[1025], ']');
+    for( int i = 1; i < 1024; i++ )
+    {
+        ASSERT_EQ(buffer[i], ' ');
+    }
+}
+
 

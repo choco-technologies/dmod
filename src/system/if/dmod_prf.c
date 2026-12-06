@@ -130,6 +130,63 @@ static void Dmod_Print_String_Width( char** Buffer, size_t* Pos, size_t Size, co
     }
 }
 
+/**
+ * @brief Print at most MaxChars characters of Str, padded to Width
+ *
+ * The precision of %s: MaxChars limits how many characters of Str are
+ * printed (MaxChars < 0: all of them, up to the terminating NUL), and
+ * Width then pads the truncated string. Strings are always space-padded
+ * (the '0' flag is defined to have no effect on %s), so this is the
+ * padding of Dmod_Print_String_Width without its zero-pad/sign handling.
+ */
+static void Dmod_Print_String_Prec( char** Buffer, size_t* Pos, size_t Size, const char* Str, int MaxChars, int Width, bool LeftAlign, int* Count )
+{
+    if( Str == NULL ) Str = "(null)";
+
+    int StrLen = 0;
+    while( Str[StrLen] != '\0' && ( MaxChars < 0 || StrLen < MaxChars ) )
+    {
+        StrLen++;
+    }
+
+    int PadLen = Width - StrLen;
+
+    // If the string is longer than or equal to width, no padding needed
+    if( PadLen <= 0 )
+    {
+        for( int i = 0; i < StrLen; i++ )
+        {
+            Dmod_Print_Char( Buffer, Pos, Size, Str[i], Count );
+        }
+        return;
+    }
+
+    // Left-aligned: print string first, then padding
+    if( LeftAlign )
+    {
+        for( int i = 0; i < StrLen; i++ )
+        {
+            Dmod_Print_Char( Buffer, Pos, Size, Str[i], Count );
+        }
+        for( int i = 0; i < PadLen; i++ )
+        {
+            Dmod_Print_Char( Buffer, Pos, Size, ' ', Count );
+        }
+    }
+    // Right-aligned: print padding first, then string
+    else
+    {
+        for( int i = 0; i < PadLen; i++ )
+        {
+            Dmod_Print_Char( Buffer, Pos, Size, ' ', Count );
+        }
+        for( int i = 0; i < StrLen; i++ )
+        {
+            Dmod_Print_Char( Buffer, Pos, Size, Str[i], Count );
+        }
+    }
+}
+
 static void Dmod_Print_Int( char** Buffer, size_t* Pos, size_t Size, int32_t Value, int Width, bool LeftAlign, bool ZeroPad, int* Count )
 {
     char Temp[12]; // Enough for -2147483648
@@ -631,48 +688,80 @@ int Dmod_VSnPrintf_Impl( char* Buffer, size_t Size, const char* Format, va_list 
                 }
             }
 
-            // Parse width
+            // Parse width - a number, or '*' which takes the width from the
+            // next argument (standard printf: a negative width left-aligns
+            // the field, the same as the '-' flag)
             int Width = 0;
-            while( *Format >= '0' && *Format <= '9' )
+            bool WidthFromArg = false;
+            if( *Format == '*' )
             {
-                int NewWidth = Width * 10 + (*Format - '0');
-                // Prevent overflow by capping at maximum width
-                if( NewWidth > DMOD_PRINTF_MAX_WIDTH )
+                WidthFromArg = true;
+                Format++;
+                int ArgWidth = va_arg( Args, int );
+                if( ArgWidth < 0 )
                 {
-                    Width = DMOD_PRINTF_MAX_WIDTH;
-                    // Skip remaining digits
-                    while( *Format >= '0' && *Format <= '9' )
-                    {
-                        Format++;
-                    }
-                    break;
+                    LeftAlign = true;
+                    ArgWidth = -ArgWidth;
                 }
-                Width = NewWidth;
-                Format++;
+                Width = ( ArgWidth > DMOD_PRINTF_MAX_WIDTH ) ? DMOD_PRINTF_MAX_WIDTH : ArgWidth;
             }
-
-            // Parse precision (e.g. the ".3" in "%.3f") - only meaningful for %f/%F.
-            // -1 means "not specified", so the conversion can fall back to its own
-            // default (6, matching standard printf) instead of an explicit 0.
-            int Precision = -1;
-            if( *Format == '.' )
+            else
             {
-                Format++;
-                Precision = 0;
                 while( *Format >= '0' && *Format <= '9' )
                 {
-                    int NewPrecision = Precision * 10 + (*Format - '0');
-                    if( NewPrecision > DMOD_PRINTF_MAX_WIDTH )
+                    int NewWidth = Width * 10 + (*Format - '0');
+                    // Prevent overflow by capping at maximum width
+                    if( NewWidth > DMOD_PRINTF_MAX_WIDTH )
                     {
-                        Precision = DMOD_PRINTF_MAX_WIDTH;
+                        Width = DMOD_PRINTF_MAX_WIDTH;
+                        // Skip remaining digits
                         while( *Format >= '0' && *Format <= '9' )
                         {
                             Format++;
                         }
                         break;
                     }
-                    Precision = NewPrecision;
+                    Width = NewWidth;
                     Format++;
+                }
+            }
+
+            // Parse precision (e.g. the ".3" in "%.3f") - the digits after the
+            // decimal point are meaningful for %f/%F and, as the maximum number
+            // of characters printed, for %s. ".*" takes the precision from the
+            // next argument; a negative one is taken as if the precision had
+            // been omitted (standard printf). -1 means "not specified", so the
+            // conversion can fall back to its own default (6, matching standard
+            // printf for %f) instead of an explicit 0.
+            int Precision = -1;
+            if( *Format == '.' )
+            {
+                Format++;
+                if( *Format == '*' )
+                {
+                    Format++;
+                    int ArgPrecision = va_arg( Args, int );
+                    Precision = ( ArgPrecision < 0 ) ? -1 :
+                                ( ( ArgPrecision > DMOD_PRINTF_MAX_WIDTH ) ? DMOD_PRINTF_MAX_WIDTH : ArgPrecision );
+                }
+                else
+                {
+                    Precision = 0;
+                    while( *Format >= '0' && *Format <= '9' )
+                    {
+                        int NewPrecision = Precision * 10 + (*Format - '0');
+                        if( NewPrecision > DMOD_PRINTF_MAX_WIDTH )
+                        {
+                            Precision = DMOD_PRINTF_MAX_WIDTH;
+                            while( *Format >= '0' && *Format <= '9' )
+                            {
+                                Format++;
+                            }
+                            break;
+                        }
+                        Precision = NewPrecision;
+                        Format++;
+                    }
                 }
             }
 
@@ -733,7 +822,14 @@ int Dmod_VSnPrintf_Impl( char* Buffer, size_t Size, const char* Format, va_list 
 
                 case 's': {
                     const char* Str = va_arg( Args, const char* );
-                    if( Width > 0 )
+                    if( Precision >= 0 )
+                    {
+                        // The precision limits how many characters are printed
+                        // and the width then pads the truncated string (the '0'
+                        // flag is defined to have no effect on %s either way).
+                        Dmod_Print_String_Prec( BufPtr, &Pos, Size, Str, Precision, Width, LeftAlign, &Count );
+                    }
+                    else if( Width > 0 )
                     {
                         // Zero flag is defined to have no effect on %s.
                         Dmod_Print_String_Width( BufPtr, &Pos, Size, Str, Width, LeftAlign, ' ', &Count );
@@ -936,8 +1032,12 @@ int Dmod_VSnPrintf_Impl( char* Buffer, size_t Size, const char* Format, va_list 
                     Dmod_Print_Char( BufPtr, &Pos, Size, '%', &Count );
                     if( LeftAlign ) Dmod_Print_Char( BufPtr, &Pos, Size, '-', &Count );
                     if( ZeroPad ) Dmod_Print_Char( BufPtr, &Pos, Size, '0', &Count );
-                    // Print width digits if any
-                    if( Width > 0 )
+                    // Print the width: the '*' of "%*q", or its digits
+                    if( WidthFromArg )
+                    {
+                        Dmod_Print_Char( BufPtr, &Pos, Size, '*', &Count );
+                    }
+                    else if( Width > 0 )
                     {
                         char WidthStr[12];
                         int i = 0;
