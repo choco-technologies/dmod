@@ -99,6 +99,7 @@ Two variables are automatically substituted in URLs:
 - `DMOD_DMF_DIR` - Default output directory for DMF files
 - `DMOD_DMFC_DIR` - Default output directory for DMFC files
 - `DMOD_MANIFEST` - Default manifest path or URL
+- `DMOD_AUTH_HEADER` - Same as `--auth-header` (the option overrides it)
 - `DMOD_LICENSE_DIR` - Default base directory for license resources (overridden by `--license-dir`)
 - `DMOD_PACKAGE_DIR` - Default root for package resources and metadata (overridden by `--package-dir`)
 - `DMOD_VIEWS_DIR` - Default views directory (same as `--views-dir`)
@@ -378,6 +379,7 @@ dmf-get icon dmell -o ./icons --screen epaper-240x320   # ./icons/dmell.dmvi, ./
 - `--ignore-missing` - Ignore missing dependencies and continue
 - `--skip-arch-check` - Skip architecture compatibility check
 - `--skip-dmod-ver-check` - Skip DMOD version compatibility check
+- `--auth-header "<url-prefix> <Name: value>"` - Send an HTTP header (e.g. a token for a private registry or mirror) with the requests whose URL starts with `<url-prefix>`, and only with those: `--auth-header "http://192.168.0.5:3000 Authorization: token <token>"`. The prefix must start with `http://` or `https://`; `https://host` does not cover `https://host.other.com`. Use the header `Authorization`, which libcurl does not forward to another host on a redirect. Prefer `DMOD_AUTH_HEADER` over the option: the arguments of a process are visible to other users.
 
 #### Information Options
 
