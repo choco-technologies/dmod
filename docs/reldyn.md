@@ -12,7 +12,8 @@ the magic `1`, the number of the offsets and the offsets (32 bits each, ascendin
 that hold an address. The loader adds the address of the load to each of those words.
 
 The linker can still make entries of the GOT for some references (the addresses that the code takes through it, e.g. the
-addresses of strings); they are in the same section, before the table, and have the address of the load added too. That is why the
+addresses of strings); they are in the same section, before the table, and have the address of the load added too (an entry that is
+0 stays 0: it is a NULL pointer - e.g. a weak symbol that nothing defines - and must not become the address of the load). That is why the
 table starts with the magic: the loader finds it among them. A section without the magic (a module built before it) is the table
 only. The header, the footer and the layout of the module do not change, so a module of an
 architecture without `DMOD_USE_RELDYN` is loaded as before.
