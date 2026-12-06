@@ -159,6 +159,12 @@ static bool SubstituteVariables(Dmod_ResourceContext_t* ctx, const char* input,
     return true;
 }
 
+/* The big locals of ParseLine(): on the heap, not on the stack */
+typedef struct {
+    char line_copy[1024];
+} ParselineWs_t;
+static void ParselineWs_t_Free(ParselineWs_t** ws) { Dmod_Free(*ws); }
+
 /**
  * @brief Parse a single resource line
  * 
@@ -169,12 +175,16 @@ static bool SubstituteVariables(Dmod_ResourceContext_t* ctx, const char* input,
  * @return true if line was parsed successfully, false otherwise
  */
 static bool ParseLine(Dmod_ResourceContext_t* ctx, const char* line) {
-    char line_copy[1024];
-    strncpy(line_copy, line, sizeof(line_copy) - 1);
-    line_copy[sizeof(line_copy) - 1] = '\0';
+    ParselineWs_t* ws __attribute__((cleanup(ParselineWs_t_Free))) = Dmod_Malloc(sizeof(ParselineWs_t));
+    if (ws == NULL) {
+        DMOD_LOG_ERROR("Out of memory\n");
+        return false;
+    }
+    strncpy(ws->line_copy, line, sizeof(ws->line_copy) - 1);
+    ws->line_copy[sizeof(ws->line_copy) - 1] = '\0';
     
     // Split by '='
-    char* eq_pos = strchr(line_copy, '=');
+    char* eq_pos = strchr(ws->line_copy, '=');
     if (!eq_pos) {
         Dmod_SnPrintf(ctx->error, sizeof(ctx->error), 
                      "Invalid line format: missing '=' (expected: key=source => dest)");
@@ -182,7 +192,7 @@ static bool ParseLine(Dmod_ResourceContext_t* ctx, const char* line) {
     }
     
     *eq_pos = '\0';
-    char* key = Trim(line_copy);
+    char* key = Trim(ws->line_copy);
     char* rest = eq_pos + 1;
     
     // Split by '=>'

@@ -231,6 +231,14 @@ static Dmod_AvailableVersionNode_t* GetAvailableVersions(Dmod_ManifestContext_t*
     return NULL;
 }
 
+/* The big locals of ParseLine(): on the heap, not on the stack */
+typedef struct {
+    char url[DMOD_MANIFEST_MAX_URL_LEN];
+    char error_msg[256];
+    char url_raw[DMOD_MANIFEST_MAX_URL_LEN];
+} ParselineWs_t;
+static void ParselineWs_t_Free(ParselineWs_t** ws) { Dmod_Free(*ws); }
+
 /**
  * @brief Parse a single manifest line
  * 
@@ -239,6 +247,11 @@ static Dmod_AvailableVersionNode_t* GetAvailableVersions(Dmod_ManifestContext_t*
  * @return true if line was processed successfully (or was a comment/empty), false on error
  */
 static bool ParseLine(Dmod_ManifestContext_t* ctx, char* line) {
+    ParselineWs_t* ws __attribute__((cleanup(ParselineWs_t_Free))) = Dmod_Malloc(sizeof(ParselineWs_t));
+    if (ws == NULL) {
+        DMOD_LOG_ERROR("Out of memory\n");
+        return false;
+    }
     // Trim whitespace
     line = TrimWhitespace(line);
     
@@ -277,24 +290,22 @@ static bool ParseLine(Dmod_ManifestContext_t* ctx, char* line) {
         char* url_start = line + 8;
         url_start = TrimWhitespace(url_start);
         
-        char url[DMOD_MANIFEST_MAX_URL_LEN];
-        if (!SubstituteVariables(ctx, url_start, url, sizeof(url), NULL)) {
+        if (!SubstituteVariables(ctx, url_start, ws->url, sizeof(ws->url), NULL)) {
             Dmod_SnPrintf(ctx->error, sizeof(ctx->error), "URL too long in $include: %s", url_start);
             return false;
         }
 
-        DMOD_LOG_VERBOSE("Including manifest from URL: %s\n", url);
+        DMOD_LOG_VERBOSE("Including manifest from URL: %s\n", ws->url);
         
         // Parse the included manifest
         // Note: We continue parsing even if the included manifest fails to download
         // This prevents a single failed include from stopping the entire parsing process
-        if (!Dmod_Manifest_ParseUrl(ctx, url)) {
+        if (!Dmod_Manifest_ParseUrl(ctx, ws->url)) {
             // Save the error message before logging to avoid format string issues
-            char error_msg[256];
-            Dmod_SnPrintf(error_msg, sizeof(error_msg), "%s", ctx->error);
+            Dmod_SnPrintf(ws->error_msg, sizeof(ws->error_msg), "%s", ctx->error);
             
             DMOD_LOG_WARN("Failed to include manifest from %s (continuing anyway): %s\n", 
-                         url, error_msg);
+                         ws->url, ws->error_msg);
             
             // Clear error so it doesn't affect subsequent parsing
             ctx->error[0] = '\0';
@@ -379,7 +390,6 @@ static bool ParseLine(Dmod_ManifestContext_t* ctx, char* line) {
     // Parse module entry: name[@version] url
     char name[DMOD_MANIFEST_MAX_NAME_LEN];
     char version[DMOD_MANIFEST_MAX_VERSION_LEN] = {0};
-    char url_raw[DMOD_MANIFEST_MAX_URL_LEN];
     
     // Find first space - separates module identifier from URL
     char* space = strchr(line, ' ');
@@ -418,12 +428,12 @@ static bool ParseLine(Dmod_ManifestContext_t* ctx, char* line) {
     
     // Extract and process URL
     char* url_start = TrimWhitespace(space + 1);
-    strncpy(url_raw, url_start, sizeof(url_raw) - 1);
-    url_raw[sizeof(url_raw) - 1] = '\0';
+    strncpy(ws->url_raw, url_start, sizeof(ws->url_raw) - 1);
+    ws->url_raw[sizeof(ws->url_raw) - 1] = '\0';
     
     // Check if we need to expand this entry using available versions
     bool has_explicit_version = (version[0] != '\0');
-    bool url_has_version_placeholder = (strstr(url_raw, "<version>") != NULL);
+    bool url_has_version_placeholder = (strstr(ws->url_raw, "<version>") != NULL);
     
     if (!has_explicit_version && url_has_version_placeholder) {
         // Try to get available versions for this module
@@ -460,7 +470,7 @@ static bool ParseLine(Dmod_ManifestContext_t* ctx, char* line) {
                 strncpy(node->entry.version, ver->version, sizeof(node->entry.version) - 1);
                 node->entry.version[sizeof(node->entry.version) - 1] = '\0';
                 
-                if (!SubstituteVariables(ctx, url_raw, node->entry.url, sizeof(node->entry.url), ver->version)) {
+                if (!SubstituteVariables(ctx, ws->url_raw, node->entry.url, sizeof(node->entry.url), ver->version)) {
                     Dmod_Free(node);
                     // Clean up temporary list on error
                     while (temp_head) {
@@ -468,7 +478,7 @@ static bool ParseLine(Dmod_ManifestContext_t* ctx, char* line) {
                         Dmod_Free(temp_head);
                         temp_head = next;
                     }
-                    Dmod_SnPrintf(ctx->error, sizeof(ctx->error), "URL too long after substitution: %s", url_raw);
+                    Dmod_SnPrintf(ctx->error, sizeof(ctx->error), "URL too long after substitution: %s", ws->url_raw);
                     return false;
                 }
                 
@@ -520,8 +530,8 @@ static bool ParseLine(Dmod_ManifestContext_t* ctx, char* line) {
     strncpy(node->entry.version, version, sizeof(node->entry.version) - 1);
     node->entry.version[sizeof(node->entry.version) - 1] = '\0';
     
-    if (!SubstituteVariables(ctx, url_raw, node->entry.url, sizeof(node->entry.url), version)) {
-        Dmod_SnPrintf(ctx->error, sizeof(ctx->error), "URL too long after substitution: %s", url_raw);
+    if (!SubstituteVariables(ctx, ws->url_raw, node->entry.url, sizeof(node->entry.url), version)) {
+        Dmod_SnPrintf(ctx->error, sizeof(ctx->error), "URL too long after substitution: %s", ws->url_raw);
         Dmod_Free(node);
         return false;
     }

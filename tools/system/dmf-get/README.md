@@ -42,6 +42,18 @@ runs on dmodOS (`DMOD_MODE=DMOD_MODULE`, the sources are compiled by a module pr
   `#if DMOD_SYSTEM_EN == ON`; the module trusts the architecture of the manifest.
 - The libc a module needs comes from dmlibc: `strstr`, `strtok_r`, `isspace`, `system`, `strtol`.
 
+### Two modules: `libdmfget` and `dmf-get`
+
+As a module the tool is split in two, like `zip` and `libzip`: the implementation (`dmf_get.c`, `dmf_fs.c` and the
+parsers of the manifest, `.dmd` and `.dmr`) is the library module **`libdmfget`**, which exports one function,
+`DmfGet_Main(argc, argv)`; the command **`dmf-get`** (`main.c`) is a thin overlay that calls it. A library module is
+loaded once and stays loaded, so every run of the command only loads the few hundred bytes of the overlay instead of the
+whole code again. The host tool is one executable built from the same sources.
+
+The library keeps nothing between two calls: the state of a run (variables, the config map, the cache directory, the
+visited modules, ...) is freed at its end. The big buffers are not on the stack - a function with big locals puts them in
+a workspace allocated from the heap (`...Ws_t`, freed on every return) - so the command needs a few kilobytes of stack.
+
 ## Usage
 
 ### Basic Usage

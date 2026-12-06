@@ -61,33 +61,54 @@ bool DmfFs_FileSize( const char* path, size_t* size )
     return ok;
 }
 
+/* The big locals of DmfFs_MakeDirs(): on the heap, not on the stack */
+typedef struct {
+    char partial[DMF_FS_PATH_MAX];
+} DmffsMakedirsWs_t;
+static void DmffsMakedirsWs_t_Free(DmffsMakedirsWs_t** ws) { Dmod_Free(*ws); }
+
 int DmfFs_MakeDirs( const char* path )
 {
-    char partial[DMF_FS_PATH_MAX];
+    DmffsMakedirsWs_t* ws __attribute__((cleanup(DmffsMakedirsWs_t_Free))) = Dmod_Malloc(sizeof(DmffsMakedirsWs_t));
+    if (ws == NULL) {
+        DMOD_LOG_ERROR("Out of memory\n");
+        return -1;
+    }
 
-    if( path == NULL || path[0] == '\0' || strlen( path ) >= sizeof( partial ) )
+    if( path == NULL || path[0] == '\0' || strlen( path ) >= sizeof( ws->partial ) )
     {
         return -1;
     }
-    strcpy( partial, path );
+    strcpy( ws->partial, path );
 
-    for( char* p = partial + 1; *p != '\0'; p++ )
+    for( char* p = ws->partial + 1; *p != '\0'; p++ )
     {
         if( *p == '/' )
         {
             *p = '\0';
-            if( !DmfFs_IsDir( partial ) && Dmod_MakeDir( partial, 0755 ) != 0 && !DmfFs_IsDir( partial ) )
+            if( !DmfFs_IsDir( ws->partial ) && Dmod_MakeDir( ws->partial, 0755 ) != 0 && !DmfFs_IsDir( ws->partial ) )
             {
                 return -1;
             }
             *p = '/';
         }
     }
-    return DmfFs_IsDir( partial ) || Dmod_MakeDir( partial, 0755 ) == 0 || DmfFs_IsDir( partial ) ? 0 : -1;
+    return DmfFs_IsDir( ws->partial ) || Dmod_MakeDir( ws->partial, 0755 ) == 0 || DmfFs_IsDir( ws->partial ) ? 0 : -1;
 }
+
+/* The big locals of RemoveContents(): on the heap, not on the stack */
+typedef struct {
+    char child[DMF_FS_PATH_MAX];
+} RemovecontentsWs_t;
+static void RemovecontentsWs_t_Free(RemovecontentsWs_t** ws) { Dmod_Free(*ws); }
 
 static int RemoveContents( const char* dir_path, int depth )
 {
+    RemovecontentsWs_t* ws __attribute__((cleanup(RemovecontentsWs_t_Free))) = Dmod_Malloc(sizeof(RemovecontentsWs_t));
+    if (ws == NULL) {
+        DMOD_LOG_ERROR("Out of memory\n");
+        return -1;
+    }
     void* dir = Dmod_OpenDir( dir_path );
     if( dir == NULL )
     {
@@ -135,19 +156,18 @@ static int RemoveContents( const char* dir_path, int depth )
 
     for( size_t i = 0; i < count; i++ )
     {
-        char child[DMF_FS_PATH_MAX];
-        if( !JoinPath( child, sizeof( child ), dir_path, names[i] ) )
+        if( !JoinPath( ws->child, sizeof( ws->child ), dir_path, names[i] ) )
         {
             result = -1;
         }
-        else if( DmfFs_IsDir( child ) )
+        else if( DmfFs_IsDir( ws->child ) )
         {
-            if( RemoveContents( child, depth + 1 ) != 0 || Dmod_RemoveDir( child ) != 0 )
+            if( RemoveContents( ws->child, depth + 1 ) != 0 || Dmod_RemoveDir( ws->child ) != 0 )
             {
                 result = -1;
             }
         }
-        else if( Dmod_FileRemove( child ) != 0 )
+        else if( Dmod_FileRemove( ws->child ) != 0 )
         {
             result = -1;
         }
@@ -190,9 +210,20 @@ static const char* BaseName( const char* path )
     return slash != NULL ? slash + 1 : path;
 }
 
+/* The big locals of DmfFs_CopyFile(): on the heap, not on the stack */
+typedef struct {
+    char target[DMF_FS_PATH_MAX];
+    char chunk[DMF_FS_COPY_CHUNK];
+} DmffsCopyfileWs_t;
+static void DmffsCopyfileWs_t_Free(DmffsCopyfileWs_t** ws) { Dmod_Free(*ws); }
+
 int DmfFs_CopyFile( const char* source, const char* destination )
 {
-    char target[DMF_FS_PATH_MAX];
+    DmffsCopyfileWs_t* ws __attribute__((cleanup(DmffsCopyfileWs_t_Free))) = Dmod_Malloc(sizeof(DmffsCopyfileWs_t));
+    if (ws == NULL) {
+        DMOD_LOG_ERROR("Out of memory\n");
+        return -1;
+    }
 
     if( source == NULL || destination == NULL )
     {
@@ -200,11 +231,11 @@ int DmfFs_CopyFile( const char* source, const char* destination )
     }
     if( DmfFs_IsDir( destination ) )
     {
-        if( !JoinPath( target, sizeof( target ), destination, BaseName( source ) ) )
+        if( !JoinPath( ws->target, sizeof( ws->target ), destination, BaseName( source ) ) )
         {
             return -1;
         }
-        destination = target;
+        destination = ws->target;
     }
     if( strcmp( source, destination ) == 0 )
     {
@@ -223,12 +254,11 @@ int DmfFs_CopyFile( const char* source, const char* destination )
         return -1;
     }
 
-    char chunk[DMF_FS_COPY_CHUNK];
     int result = 0;
     size_t read;
-    while( ( read = Dmod_FileRead( chunk, 1, sizeof( chunk ), in ) ) > 0 )
+    while( ( read = Dmod_FileRead( ws->chunk, 1, sizeof( ws->chunk ), in ) ) > 0 )
     {
-        if( Dmod_FileWrite( chunk, 1, read, out ) != read )
+        if( Dmod_FileWrite( ws->chunk, 1, read, out ) != read )
         {
             result = -1;
             break;
@@ -243,8 +273,20 @@ int DmfFs_CopyFile( const char* source, const char* destination )
     return result;
 }
 
+/* The big locals of CopyTree(): on the heap, not on the stack */
+typedef struct {
+    char from[DMF_FS_PATH_MAX];
+    char to[DMF_FS_PATH_MAX];
+} CopytreeWs_t;
+static void CopytreeWs_t_Free(CopytreeWs_t** ws) { Dmod_Free(*ws); }
+
 static int CopyTree( const char* source, const char* destination, int depth )
 {
+    CopytreeWs_t* ws __attribute__((cleanup(CopytreeWs_t_Free))) = Dmod_Malloc(sizeof(CopytreeWs_t));
+    if (ws == NULL) {
+        DMOD_LOG_ERROR("Out of memory\n");
+        return -1;
+    }
     if( depth >= DMF_FS_MAX_DEPTH || DmfFs_MakeDirs( destination ) != 0 )
     {
         return -1;
@@ -259,24 +301,22 @@ static int CopyTree( const char* source, const char* destination, int depth )
     const char* name;
     while( result == 0 && ( name = Dmod_ReadDir( dir ) ) != NULL )
     {
-        char from[DMF_FS_PATH_MAX];
-        char to[DMF_FS_PATH_MAX];
         if( IsDotEntry( name ) )
         {
             continue;
         }
-        if( !JoinPath( from, sizeof( from ), source, name ) || !JoinPath( to, sizeof( to ), destination, name ) )
+        if( !JoinPath( ws->from, sizeof( ws->from ), source, name ) || !JoinPath( ws->to, sizeof( ws->to ), destination, name ) )
         {
             result = -1;
         }
-        else if( DmfFs_IsDir( from ) )
+        else if( DmfFs_IsDir( ws->from ) )
         {
             /* Nested: the directory handle stays open, so the depth bounds the handles held at once. */
-            result = CopyTree( from, to, depth + 1 );
+            result = CopyTree( ws->from, ws->to, depth + 1 );
         }
         else
         {
-            result = DmfFs_CopyFile( from, to );
+            result = DmfFs_CopyFile( ws->from, ws->to );
         }
     }
     Dmod_CloseDir( dir );
@@ -288,9 +328,19 @@ int DmfFs_CopyTree( const char* source, const char* destination )
     return source != NULL && destination != NULL ? CopyTree( source, destination, 0 ) : -1;
 }
 
+/* The big locals of DmfFs_CopyDir(): on the heap, not on the stack */
+typedef struct {
+    char target[DMF_FS_PATH_MAX];
+} DmffsCopydirWs_t;
+static void DmffsCopydirWs_t_Free(DmffsCopydirWs_t** ws) { Dmod_Free(*ws); }
+
 int DmfFs_CopyDir( const char* source, const char* destination )
 {
-    char target[DMF_FS_PATH_MAX];
+    DmffsCopydirWs_t* ws __attribute__((cleanup(DmffsCopydirWs_t_Free))) = Dmod_Malloc(sizeof(DmffsCopydirWs_t));
+    if (ws == NULL) {
+        DMOD_LOG_ERROR("Out of memory\n");
+        return -1;
+    }
 
     if( source == NULL || destination == NULL )
     {
@@ -298,11 +348,11 @@ int DmfFs_CopyDir( const char* source, const char* destination )
     }
     if( DmfFs_IsDir( destination ) )
     {
-        if( !JoinPath( target, sizeof( target ), destination, BaseName( source ) ) )
+        if( !JoinPath( ws->target, sizeof( ws->target ), destination, BaseName( source ) ) )
         {
             return -1;
         }
-        destination = target;
+        destination = ws->target;
     }
     return CopyTree( source, destination, 0 );
 }
@@ -317,8 +367,20 @@ static bool HasExtension( const char* name, const char* extension )
            strcmp( name + name_length - extension_length, extension ) == 0;
 }
 
+/* The big locals of RemoveShadowed(): on the heap, not on the stack */
+typedef struct {
+    char path[DMF_FS_PATH_MAX];
+    char sibling[DMF_FS_PATH_MAX];
+} RemoveshadowedWs_t;
+static void RemoveshadowedWs_t_Free(RemoveshadowedWs_t** ws) { Dmod_Free(*ws); }
+
 static int RemoveShadowed( const char* dir_path, const char* removed, const char* kept, int depth )
 {
+    RemoveshadowedWs_t* ws __attribute__((cleanup(RemoveshadowedWs_t_Free))) = Dmod_Malloc(sizeof(RemoveshadowedWs_t));
+    if (ws == NULL) {
+        DMOD_LOG_ERROR("Out of memory\n");
+        return -1;
+    }
     void* dir = Dmod_OpenDir( dir_path );
     const char* name;
     int result = 0;
@@ -333,32 +395,30 @@ static int RemoveShadowed( const char* dir_path, const char* removed, const char
     }
     while( ( name = Dmod_ReadDir( dir ) ) != NULL )
     {
-        char path[DMF_FS_PATH_MAX];
         if( IsDotEntry( name ) )
         {
             continue;
         }
-        if( !JoinPath( path, sizeof( path ), dir_path, name ) )
+        if( !JoinPath( ws->path, sizeof( ws->path ), dir_path, name ) )
         {
             result = -1;
         }
-        else if( DmfFs_IsDir( path ) )
+        else if( DmfFs_IsDir( ws->path ) )
         {
-            if( RemoveShadowed( path, removed, kept, depth + 1 ) != 0 )
+            if( RemoveShadowed( ws->path, removed, kept, depth + 1 ) != 0 )
             {
                 result = -1;
             }
         }
         else if( HasExtension( name, removed ) )
         {
-            /* <path without the extension>.<kept>; room for the longer extension is kept in the buffer */
-            size_t stem = strlen( path ) - strlen( removed );
-            if( stem + strlen( kept ) < sizeof( path ) )
+            /* <ws->path without the extension>.<kept>; room for the longer extension is kept in the buffer */
+            size_t stem = strlen( ws->path ) - strlen( removed );
+            if( stem + strlen( kept ) < sizeof( ws->path ) )
             {
-                char sibling[DMF_FS_PATH_MAX];
-                memcpy( sibling, path, stem );
-                strcpy( sibling + stem, kept );
-                if( DmfFs_IsFile( sibling ) && Dmod_FileRemove( path ) != 0 )
+                memcpy( ws->sibling, ws->path, stem );
+                strcpy( ws->sibling + stem, kept );
+                if( DmfFs_IsFile( ws->sibling ) && Dmod_FileRemove( ws->path ) != 0 )
                 {
                     result = -1;
                 }
@@ -374,15 +434,25 @@ int DmfFs_RemoveShadowed( const char* dir, const char* removed, const char* kept
     return dir != NULL && removed != NULL && kept != NULL ? RemoveShadowed( dir, removed, kept, 0 ) : -1;
 }
 
+/* The big locals of DmfFs_Unzip(): on the heap, not on the stack */
+typedef struct {
+    char command[2 * DMF_FS_PATH_MAX + 32];
+} DmffsUnzipWs_t;
+static void DmffsUnzipWs_t_Free(DmffsUnzipWs_t** ws) { Dmod_Free(*ws); }
+
 int DmfFs_Unzip( const char* archive, const char* directory )
 {
-    char command[2 * DMF_FS_PATH_MAX + 32];
-    int length = Dmod_SnPrintf( command, sizeof( command ), "unzip -o -q \"%s\" -d \"%s\"", archive, directory );
-    if( length <= 0 || (size_t)length >= sizeof( command ) )
+    DmffsUnzipWs_t* ws __attribute__((cleanup(DmffsUnzipWs_t_Free))) = Dmod_Malloc(sizeof(DmffsUnzipWs_t));
+    if (ws == NULL) {
+        DMOD_LOG_ERROR("Out of memory\n");
+        return -1;
+    }
+    int length = Dmod_SnPrintf( ws->command, sizeof( ws->command ), "unzip -o -q \"%s\" -d \"%s\"", archive, directory );
+    if( length <= 0 || (size_t)length >= sizeof( ws->command ) )
     {
         return -1;
     }
-    return system( command ) == 0 ? 0 : -1;
+    return system( ws->command ) == 0 ? 0 : -1;
 }
 
 const char* DmfFs_TempDir( void )
@@ -426,15 +496,25 @@ int DmfFs_MakeUniqueDir( const char* prefix, char* path, size_t size )
     return -1;
 }
 
+/* The big locals of DmfFs_MakeTempDir(): on the heap, not on the stack */
+typedef struct {
+    char prefix[DMF_FS_PATH_MAX];
+} DmffsMaketempdirWs_t;
+static void DmffsMaketempdirWs_t_Free(DmffsMaketempdirWs_t** ws) { Dmod_Free(*ws); }
+
 int DmfFs_MakeTempDir( const char* name, char* path, size_t size )
 {
-    char prefix[DMF_FS_PATH_MAX];
+    DmffsMaketempdirWs_t* ws __attribute__((cleanup(DmffsMaketempdirWs_t_Free))) = Dmod_Malloc(sizeof(DmffsMaketempdirWs_t));
+    if (ws == NULL) {
+        DMOD_LOG_ERROR("Out of memory\n");
+        return -1;
+    }
     const char* base = DmfFs_TempDir();
-    int length = Dmod_SnPrintf( prefix, sizeof( prefix ), "%s/%s-%d", base, name, (int)Dmod_GetCurrentPid() );
+    int length = Dmod_SnPrintf( ws->prefix, sizeof( ws->prefix ), "%s/%s-%d", base, name, (int)Dmod_GetCurrentPid() );
 
-    if( length <= 0 || (size_t)length >= sizeof( prefix ) || DmfFs_MakeDirs( base ) != 0 )
+    if( length <= 0 || (size_t)length >= sizeof( ws->prefix ) || DmfFs_MakeDirs( base ) != 0 )
     {
         return -1;
     }
-    return DmfFs_MakeUniqueDir( prefix, path, size );
+    return DmfFs_MakeUniqueDir( ws->prefix, path, size );
 }
