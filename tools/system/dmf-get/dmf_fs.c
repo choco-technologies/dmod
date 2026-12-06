@@ -7,6 +7,9 @@
 #include <string.h>
 #include "dmod.h"
 #include "dmf_fs.h"
+#if DMOD_MODULE_EN == ON
+#include "libzip.h"
+#endif
 
 #define DMF_FS_PATH_MAX     1024    //!< The longest path handled
 #define DMF_FS_NAME_MAX     256     //!< The longest name of a directory entry
@@ -434,6 +437,29 @@ int DmfFs_RemoveShadowed( const char* dir, const char* removed, const char* kept
     return dir != NULL && removed != NULL && kept != NULL ? RemoveShadowed( dir, removed, kept, 0 ) : -1;
 }
 
+#if DMOD_MODULE_EN == ON
+/* A module extracts with libzip (a library module of its own: it is not in the binary of the loader, and there is no shell to call unzip) */
+int DmfFs_Unzip( const char* archive, const char* directory )
+{
+    int result = LIBZIP_OK;
+    libzip_reader_t reader = libzip_open( archive, &result );
+
+    if( reader == NULL )
+    {
+        DMOD_LOG_ERROR( "Cannot open %s: %s\n", archive, libzip_strerror( result ) );
+        return -1;
+    }
+    result = libzip_extract_all( reader, directory, NULL, NULL );
+    libzip_close( reader );
+    if( result != LIBZIP_OK )
+    {
+        DMOD_LOG_ERROR( "Cannot extract %s: %s\n", archive, libzip_strerror( result ) );
+        return -1;
+    }
+    return 0;
+}
+#else
+/* The tool of the host is not a module of dmodOS: it has no libzip, the system has unzip */
 /* The big locals of DmfFs_Unzip(): on the heap, not on the stack */
 typedef struct {
     char command[2 * DMF_FS_PATH_MAX + 32];
@@ -454,6 +480,7 @@ int DmfFs_Unzip( const char* archive, const char* directory )
     }
     return system( ws->command ) == 0 ? 0 : -1;
 }
+#endif
 
 const char* DmfFs_TempDir( void )
 {

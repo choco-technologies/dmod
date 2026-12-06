@@ -34,13 +34,13 @@ runs on dmodOS (`DMOD_MODE=DMOD_MODULE`, the sources are compiled by a module pr
 
 - Files and directories go through the file SAL only (`dmf_fs.c`: `mkdir -p`, `rm -rf`, `cp`, `cp -r` and the removal of
   the `.dmf` that `.dmfc` shadows are plain C there), never through `system()`, `stat` or `fileno`.
-- The one external command left is `unzip` (`DmfFs_Unzip`).
+- The host tool extracts with the system `unzip` (`DmfFs_Unzip`); the module extracts with the `libzip` module (no shell, no `unzip` on dmodOS).
 - Temporary directories are made in `DMOD_TMP_DIR`, else `TMPDIR`, else `/tmp`, and are named exclusively
   (`<dir>/dmod_extract_<module>-<pid>-<n>`).
 - libcurl is `<curl/curl.h>` in the tool and `dmcurl_compat.h` (dmcurl, on top of dmhttp) in the module.
 - What only the loader has (`Dmod_Initialize`, `Dmod_SetCrossplatformMode`, `Dmod_GetFileArchitecture`) is under
   `#if DMOD_SYSTEM_EN == ON`; the module trusts the architecture of the manifest.
-- The libc a module needs comes from dmlibc: `strstr`, `strtok_r`, `isspace`, `system`, `strtol`.
+- The libc a module needs comes from dmlibc: `strstr`, `strtok_r`, `isspace`, `strtol`.
 
 ### Two modules: `libdmfget` and `dmf-get`
 

@@ -36,7 +36,7 @@ if(DMOD_MODULE)
         ${DMF_GET_LIB_DIR}/dmod_version
     )
     # libcurl is dmcurl (on top of dmhttp), the libc is dmlibc
-    dmod_link_modules(libdmfget dmcurl dmlibc)
+    dmod_link_modules(libdmfget dmcurl dmlibc libzip)
 
     # ---- The command: only calls the library ----
     # (its stack is the one the library runs on: it is the stack of the command)
