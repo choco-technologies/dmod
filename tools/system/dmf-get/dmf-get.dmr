@@ -1,4 +1,4 @@
-# Resources of the dmf-get module (the package of DMOD_MODE=DMOD_MODULE; the host tool is not packaged)
+# Resources of the dmf-get command (the package of DMOD_MODE=DMOD_MODULE; the host tool is not packaged). It is a thin module over libdmfget.
 
 # === Module files ===
 dmf=./${module}.dmf => ${destination}/${module}.dmf [origin=${dmf_dir}/${module}.dmf]
