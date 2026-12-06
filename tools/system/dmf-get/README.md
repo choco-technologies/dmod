@@ -34,13 +34,25 @@ runs on dmodOS (`DMOD_MODE=DMOD_MODULE`, the sources are compiled by a module pr
 
 - Files and directories go through the file SAL only (`dmf_fs.c`: `mkdir -p`, `rm -rf`, `cp`, `cp -r` and the removal of
   the `.dmf` that `.dmfc` shadows are plain C there), never through `system()`, `stat` or `fileno`.
-- The one external command left is `unzip` (`DmfFs_Unzip`).
+- The host tool extracts with the system `unzip` (`DmfFs_Unzip`); the module extracts with the `libzip` module (no shell, no `unzip` on dmodOS).
 - Temporary directories are made in `DMOD_TMP_DIR`, else `TMPDIR`, else `/tmp`, and are named exclusively
   (`<dir>/dmod_extract_<module>-<pid>-<n>`).
 - libcurl is `<curl/curl.h>` in the tool and `dmcurl_compat.h` (dmcurl, on top of dmhttp) in the module.
 - What only the loader has (`Dmod_Initialize`, `Dmod_SetCrossplatformMode`, `Dmod_GetFileArchitecture`) is under
   `#if DMOD_SYSTEM_EN == ON`; the module trusts the architecture of the manifest.
-- The libc a module needs comes from dmlibc: `strstr`, `strtok_r`, `isspace`, `system`, `strtol`.
+- The libc a module needs comes from dmlibc: `strstr`, `strtok_r`, `isspace`, `strtol`.
+
+### Two modules: `libdmfget` and `dmf-get`
+
+As a module the tool is split in two, like `zip` and `libzip`: the implementation (`dmf_get.c`, `dmf_fs.c` and the
+parsers of the manifest, `.dmd` and `.dmr`) is the library module **`libdmfget`**, which exports one function,
+`DmfGet_Main(argc, argv)`; the command **`dmf-get`** (`main.c`) is a thin overlay that calls it. A library module is
+loaded once and stays loaded, so every run of the command only loads the few hundred bytes of the overlay instead of the
+whole code again. The host tool is one executable built from the same sources.
+
+The library keeps nothing between two calls: the state of a run (variables, the config map, the cache directory, the
+visited modules, ...) is freed at its end. The big buffers are not on the stack - a function with big locals puts them in
+a workspace allocated from the heap (`...Ws_t`, freed on every return) - so the command needs a few kilobytes of stack.
 
 ## Usage
 

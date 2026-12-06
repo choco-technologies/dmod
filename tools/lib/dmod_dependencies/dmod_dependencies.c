@@ -265,10 +265,23 @@ static bool ParseOptions(Dmod_DependenciesContext_t* ctx, char* line, char* scre
     return true;
 }
 
+/* The big locals of ParseLine(): on the heap, not on the stack */
+typedef struct {
+    char line_copy[512];
+    char module_config[DMOD_DEPENDENCIES_MAX_CONFIG_LEN];
+    char module_config_dest[DMOD_DEPENDENCIES_MAX_CONFIG_LEN];
+} ParselineWs_t;
+static void ParselineWs_t_Free(ParselineWs_t** ws) { Dmod_Free(*ws); }
+
 /**
  * @brief Parse a single line from the dependencies file
  */
 static bool ParseLine(Dmod_DependenciesContext_t* ctx, char* line) {
+    ParselineWs_t* ws __attribute__((cleanup(ParselineWs_t_Free))) = Dmod_Malloc(sizeof(ParselineWs_t));
+    if (ws == NULL) {
+        DMOD_LOG_ERROR("Out of memory\n");
+        return false;
+    }
     // Trim whitespace
     line = TrimWhitespace(line);
     
@@ -337,7 +350,6 @@ static bool ParseLine(Dmod_DependenciesContext_t* ctx, char* line) {
     // First check if there's an inline $from directive
     char* from_pos = strstr(line, "$from");
     char* manifest_for_entry = NULL;
-    char line_copy[512];
     
     if (from_pos) {
         // Extract the manifest URL from inline $from
@@ -360,14 +372,14 @@ static bool ParseLine(Dmod_DependenciesContext_t* ctx, char* line) {
         
         // Copy line without the $from part
         size_t module_part_len = from_pos - line;
-        if (module_part_len >= sizeof(line_copy)) {
+        if (module_part_len >= sizeof(ws->line_copy)) {
             Dmod_Free(manifest_for_entry);
             SetError(ctx, "Module entry too long");
             return false;
         }
-        strncpy(line_copy, line, module_part_len);
-        line_copy[module_part_len] = '\0';
-        line = line_copy;
+        strncpy(ws->line_copy, line, module_part_len);
+        ws->line_copy[module_part_len] = '\0';
+        line = ws->line_copy;
         line = TrimWhitespace(line);
     }
     
@@ -382,8 +394,8 @@ static bool ParseLine(Dmod_DependenciesContext_t* ctx, char* line) {
     char* at_sign = strchr(line, '@');
     char module_name[DMOD_DEPENDENCIES_MAX_NAME_LEN];
     char module_version[DMOD_DEPENDENCIES_MAX_VERSION_LEN] = {0};
-    char module_config[DMOD_DEPENDENCIES_MAX_CONFIG_LEN] = {0};
-    char module_config_dest[DMOD_DEPENDENCIES_MAX_CONFIG_LEN] = {0};
+    memset(ws->module_config, 0, sizeof(ws->module_config));
+    memset(ws->module_config_dest, 0, sizeof(ws->module_config_dest));
     char module_tag[DMOD_DEPENDENCIES_MAX_TAG_LEN] = {0};
 
     // First, extract module name (and version if present)
@@ -421,8 +433,8 @@ static bool ParseLine(Dmod_DependenciesContext_t* ctx, char* line) {
 
             // Parse [tag=]config_path and optional config_dest after version
             if (!ParseConfigAndTag(ctx, version_end + 1,
-                                   module_config, sizeof(module_config),
-                                   module_config_dest, sizeof(module_config_dest),
+                                   ws->module_config, sizeof(ws->module_config),
+                                   ws->module_config_dest, sizeof(ws->module_config_dest),
                                    module_tag, sizeof(module_tag))) {
                 if (manifest_for_entry) Dmod_Free(manifest_for_entry);
                 return false;
@@ -450,8 +462,8 @@ static bool ParseLine(Dmod_DependenciesContext_t* ctx, char* line) {
 
         // Parse [tag=]config_path and optional config_dest
         if (!ParseConfigAndTag(ctx, first_space + 1,
-                               module_config, sizeof(module_config),
-                               module_config_dest, sizeof(module_config_dest),
+                               ws->module_config, sizeof(ws->module_config),
+                               ws->module_config_dest, sizeof(ws->module_config_dest),
                                module_tag, sizeof(module_tag))) {
             if (manifest_for_entry) Dmod_Free(manifest_for_entry);
             return false;
@@ -477,8 +489,8 @@ static bool ParseLine(Dmod_DependenciesContext_t* ctx, char* line) {
     const char* manifest = manifest_for_entry ? manifest_for_entry : 
                           (ctx->current_manifest ? ctx->current_manifest : ctx->default_manifest);
     bool result = AddEntry(ctx, module_name, module_version[0] ? module_version : NULL, manifest,
-                          module_config[0] ? module_config : NULL,
-                          module_config_dest[0] ? module_config_dest : NULL,
+                          ws->module_config[0] ? ws->module_config : NULL,
+                          ws->module_config_dest[0] ? ws->module_config_dest : NULL,
                           module_tag[0] ? module_tag : NULL, screen[0] ? screen : NULL, builtin);
     
     // Free the inline manifest memory after adding the entry
