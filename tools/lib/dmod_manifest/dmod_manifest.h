@@ -11,6 +11,9 @@
  * - Include directives: $include url
  * - DMOD version directive: $dmod-version version
  * - Variable substitution: <tools_name>, <arch_name>, <cpu_name>, <cpu_family>, and <version>
+ * - Relative links: a URL without "://" (in $include and in module entries) is
+ *   resolved against the URL the manifest was downloaded from, so a manifest can be
+ *   mirrored (e.g. over plain HTTP) without rewriting its links
  */
 
 #ifndef DMOD_MANIFEST_H

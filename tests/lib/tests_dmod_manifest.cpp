@@ -655,5 +655,76 @@ TEST_F(DmodManifestTest, InvalidManifestLine) {
     Dmod_Manifest_Free(ctx);
 }
 
+// ===============================================================
+//                  Relative Link Tests
+// ===============================================================
+
+#include <string>
+#include <vector>
+
+static std::vector<std::string> g_requested_urls;
+
+static bool RelativeMockDownloadFunc(const char* url, char** buffer, size_t* size, void* user_data) {
+    g_requested_urls.push_back(url);
+    std::string u = url;
+    const char* content = nullptr;
+    if (u == "http://mirror:3000/reg/raw/main/manifest.dmm") {
+        content =
+            "$include modules/a.dmm\n"
+            "$include ./modules/b.dmm\n"
+            "$include /top/c.dmm\n"
+            "$include https://example.com/abs.dmm\n"
+            "root_mod@1.0 root.dmf\n";
+    } else if (u == "http://mirror:3000/reg/raw/main/modules/a.dmm") {
+        content = "a_mod@1.0 ../pkgs/a.dmf\nb_mod@1.0 https://example.com/b.dmf\n$include sub/d.dmm\n";
+    } else if (u == "http://mirror:3000/reg/raw/main/modules/sub/d.dmm") {
+        content = "d_mod@1.0 d.dmf\n";
+    } else {
+        content = "";
+    }
+    *buffer = strdup(content);
+    *size = strlen(content);
+    return true;
+}
+
+TEST_F(DmodManifestTest, RelativeLinksAreResolvedAgainstTheManifestUrl) {
+    g_requested_urls.clear();
+    Dmod_ManifestContext_t* ctx = Dmod_Manifest_Init("arch/x86_64", nullptr, nullptr, nullptr, RelativeMockDownloadFunc, nullptr);
+    ASSERT_NE(ctx, nullptr);
+
+    ASSERT_TRUE(Dmod_Manifest_ParseUrl(ctx, "http://mirror:3000/reg/raw/main/manifest.dmm"));
+
+    EXPECT_THAT(g_requested_urls, ::testing::ElementsAre(
+        "http://mirror:3000/reg/raw/main/manifest.dmm",
+        "http://mirror:3000/reg/raw/main/modules/a.dmm",
+        "http://mirror:3000/reg/raw/main/modules/sub/d.dmm",
+        "http://mirror:3000/reg/raw/main/modules/b.dmm",
+        "http://mirror:3000/top/c.dmm",
+        "https://example.com/abs.dmm"));
+
+    Dmod_ManifestEntry_t entry;
+    ASSERT_NE(Dmod_Manifest_FindEntry(ctx, "a_mod", nullptr, nullptr, &entry), nullptr);
+    EXPECT_STREQ(entry.url, "http://mirror:3000/reg/raw/main/pkgs/a.dmf");
+    ASSERT_NE(Dmod_Manifest_FindEntry(ctx, "b_mod", nullptr, nullptr, &entry), nullptr);
+    EXPECT_STREQ(entry.url, "https://example.com/b.dmf");
+    ASSERT_NE(Dmod_Manifest_FindEntry(ctx, "d_mod", nullptr, nullptr, &entry), nullptr);
+    EXPECT_STREQ(entry.url, "http://mirror:3000/reg/raw/main/modules/sub/d.dmf");
+    // The base is restored after the includes: the entry after them is relative to the root manifest
+    ASSERT_NE(Dmod_Manifest_FindEntry(ctx, "root_mod", nullptr, nullptr, &entry), nullptr);
+    EXPECT_STREQ(entry.url, "http://mirror:3000/reg/raw/main/root.dmf");
+
+    Dmod_Manifest_Free(ctx);
+}
+
+TEST_F(DmodManifestTest, RelativeLinksStayUntouchedWithoutDownloadedBase) {
+    Dmod_ManifestContext_t* ctx = Dmod_Manifest_Init("arch/x86_64", nullptr, nullptr, nullptr, MockDownloadFunc, nullptr);
+    ASSERT_NE(ctx, nullptr);
+    ASSERT_TRUE(Dmod_Manifest_Parse(ctx, "m@1.0 local/m.dmf\n"));
+    Dmod_ManifestEntry_t entry;
+    ASSERT_TRUE(Dmod_Manifest_GetEntry(ctx, 0, &entry));
+    EXPECT_STREQ(entry.url, "local/m.dmf");
+    Dmod_Manifest_Free(ctx);
+}
+
 // Main test runner
 // Note: We use the shared ut_main.cpp from the tests directory

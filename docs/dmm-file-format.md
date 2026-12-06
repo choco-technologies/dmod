@@ -180,6 +180,18 @@ $include https://registry.example.com/modules/<tools_name>/additional.dmm
 
 Included files are processed recursively and can contain any valid `.dmm` syntax.
 
+#### Relative links
+
+A link without a scheme (`://`) in `$include` or in a module entry is relative to the URL the manifest was downloaded from. `modules/a.dmm` and `../x.dmm` are resolved against the directory of the manifest, `/x.dmm` against its host. This allows a mirror (for example over plain HTTP in a local network) of the registry without rewriting the links:
+
+```
+# http://mirror.lan/registry/manifest.dmm
+$include modules/dmcurl.dmm
+# resolved to http://mirror.lan/registry/modules/dmcurl.dmm
+```
+
+Absolute links keep working as before, so packages can still be downloaded from their original (HTTPS) location. Manifests that are parsed from a file or a string (no download URL) keep their links unchanged.
+
 ## Complete Example
 
 ```dmm
