@@ -69,7 +69,10 @@ extern "C" {
  * - %%: literal %
  *
  * Supported format modifiers:
- * - Width: Minimum field width (e.g., %30s for 30 characters)
+ * - Width: Minimum field width (e.g., %30s for 30 characters), or '*' to take
+ *          it from the next int argument (e.g., %*d, %0*zu); a negative
+ *          argument left-aligns the field, the same as the '-' flag
+ *          (e.g., %*d with -5 is like %-5d)
  * - Left-align: '-' flag for left-justification (e.g., %-30s)
  * - Zero-pad: '0' flag for zero-padding numeric conversions (e.g., %02x,
  *             %05d) instead of the width default of spaces. Ignored for
@@ -78,7 +81,11 @@ extern "C" {
  *             standard printf. A leading sign on %d/%lld/%f stays before
  *             the zero-padding (e.g. %04d of -5 is "-005", not "00-5").
  * - Precision: digits after the decimal point for %f/%F (e.g., %.3f), default 6,
- *              capped at 17 (a double's significant-digit limit)
+ *              capped at 17 (a double's significant-digit limit); for %s the
+ *              maximum number of characters printed (e.g., %.3s). '.*' takes
+ *              the precision from the next int argument (e.g., %*.*s, as the
+ *              column headers of the memory tool print); a negative argument
+ *              is taken as if the precision had been omitted (standard printf)
  * - Length modifier 'hh': char (8-bit) for d, i, u, x, X, o (e.g., %hhd, %hhu)
  * - Length modifier 'h': short (16-bit) for d, i, u, x, X, o (e.g., %hd, %hu)
  * - Length modifier 'l': long for d, i, u, x, X, o (e.g., %ld, %lu, %lx)
