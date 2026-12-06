@@ -95,9 +95,17 @@ check_licenses empty-env child
 unset DMOD_LICENSE_DIR
 
 # Selecting a destination must not implicitly accept the license.
-if printf 'n\n' | "$DMF_GET" "${args[@]}" -o rejected --license-dir rejected-licenses child > install.log 2>&1; then
+rejected_status=0
+printf 'n\n' | "$DMF_GET" "${args[@]}" -o rejected --license-dir rejected-licenses child > install.log 2>&1 || rejected_status=$?
+if [ "$rejected_status" -eq 0 ]; then
     fail "license rejection should fail installation"
 fi
+if [ "$rejected_status" -ge 128 ]; then
+    fail "license rejection crashed (status $rejected_status): the answer is read from stdin"
+fi
+# ... and the license is accepted with 'y' read from stdin
+printf 'y\n' | "$DMF_GET" "${args[@]}" -o accepted --license-dir accepted-licenses child > install.log 2>&1 || fail "license acceptance from stdin"
+check_licenses accepted-licenses child
 test ! -e rejected-licenses/child
 test ! -e rejected/child.dmf
 

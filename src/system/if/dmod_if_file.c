@@ -674,7 +674,27 @@ DMOD_INPUT_WEAK_API_DECLARATION(Dmod, 1.0, char*, _FileReadLine, ( char* Buffer,
     {
         return NULL;
     }
-    return fgets( Buffer, Size, (FILE*)File );
+    // DMOD_STDIN & co are not FILE pointers: resolve them like Dmod_FileRead does
+    void* resolvedFile = Dmod_LockStdio(File);
+    if( resolvedFile == NULL )
+    {
+        // No real stream bound: the raw kernel input, a character at a time
+        int length = 0;
+        char character = '\0';
+        while( length < Size - 1 && Dmod_ReadKernel(&character, 1) == 1 )
+        {
+            Buffer[length++] = character;
+            if( character == '\n' )
+            {
+                break;
+            }
+        }
+        Buffer[length] = '\0';
+        return length > 0 ? Buffer : NULL;
+    }
+    char* line = fgets( Buffer, Size, (FILE*)resolvedFile );
+    Dmod_UnlockStdio(File);
+    return line;
     #else
     DMOD_LOG_ERROR("Dmod_FileReadLine interface not implemented\n");
     return NULL;
