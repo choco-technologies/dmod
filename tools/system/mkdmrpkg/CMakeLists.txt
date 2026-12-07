@@ -7,5 +7,5 @@ target_link_libraries(mkdmrpkg
 )
 
 target_include_directories(mkdmrpkg PRIVATE
-    ${CMAKE_SOURCE_DIR}/tools/lib/dmod_resource
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../lib/dmod_resource
 )
