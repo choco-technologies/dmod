@@ -605,6 +605,7 @@ DMOD_BUILTIN_API(Dmod, 1.0, int  , _Scanf,   ( const char* Format, ... ) );
  */
 #define DMOD_STDIN_FLAG_ECHO        (1 << 0)  /**< Enable echo of input characters */
 #define DMOD_STDIN_FLAG_CANONICAL   (1 << 1)  /**< Enable canonical (line-buffered) mode */
+#define DMOD_STDIN_FLAG_ISIG        (1 << 2)  /**< Enable signal mode: the driver intercepts the interrupt character (Ctrl+C) and delivers SIGINT to the foreground process instead of reading it as data; a driver without signal mode ignores this */
 
 DMOD_BUILTIN_API(Dmod, 1.0, uint32_t, _Stdin_GetFlags, ( void ) );
 DMOD_BUILTIN_API(Dmod, 1.0, int     , _Stdin_SetFlags, ( uint32_t Flags ) );
