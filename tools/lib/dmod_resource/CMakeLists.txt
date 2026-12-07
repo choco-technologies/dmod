@@ -20,7 +20,7 @@ dmod_set_current_allocator(dmod_resource)
 # Include directories
 target_include_directories(dmod_resource PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_SOURCE_DIR}/inc
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../../inc
 )
 
 # Link to dmod library

@@ -9,5 +9,5 @@ target_link_libraries(todmp
 )
 
 target_include_directories(todmp PRIVATE
-    ${CMAKE_SOURCE_DIR}/tools/lib/dmod_dependencies
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../lib/dmod_dependencies
 )

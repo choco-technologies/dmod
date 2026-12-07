@@ -1,6 +1,6 @@
 # dmf-get builds twice from the same sources (see dmod_add_tool): as the host tool (DMOD_MODE=DMOD_SYSTEM) and as
 # an application module of dmodOS (DMOD_MODE=DMOD_MODULE).
-set(DMF_GET_LIB_DIR ${CMAKE_SOURCE_DIR}/tools/lib)
+set(DMF_GET_LIB_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../lib)
 
 if(DMOD_MODULE)
     set(DMOD_AUTHOR_NAME    "Patryk Kubiak")
