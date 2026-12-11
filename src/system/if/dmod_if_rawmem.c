@@ -190,6 +190,14 @@ DMOD_INPUT_WEAK_API_DECLARATION(Dmod, 1.0, void, _SyncCode, ( const void* Addres
     /* The stores are done (memw) and what the processor has fetched already is dropped (isync). The internal RAM, which the
        modules are loaded into, has no cache; a platform with a cache in front of the memory replaces this function. */
     __asm__ __volatile__("memw\n\tisync" ::: "memory");
+#elif defined(__riscv)
+    /* The stores are done (fence) and the instructions fetched after this see them (fence.i: the ISA's way for a hart whose
+       instruction fetch is coherent with its stores). A core whose caches the ISA does not keep coherent (the L1 caches of the
+       ESP32-P4) has the platform replace this function with the maintenance of the caches. */
+    __asm__ __volatile__("fence rw, rw" ::: "memory");
+#if defined(__riscv_zifencei)
+    __asm__ __volatile__("fence.i" ::: "memory");
+#endif
 #else
     /* No caches to keep coherent - see dmod_sal.h */
 #endif

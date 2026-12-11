@@ -38,7 +38,11 @@ extern "C" {
 #   elif defined(__mips__)
 #       define DMOD_ARCH	"MIPS"
 #   elif defined(__riscv)
-#       if __riscv_xlen == 32
+        /* (the profile arch/riscv32/imafc-ilp32f: the instruction set and the ABI, not a chip) */
+#       if __riscv_xlen == 32 && defined(__riscv_mul) && defined(__riscv_atomic) && defined(__riscv_compressed) \
+            && defined(__riscv_flen) && __riscv_flen == 32 && defined(__riscv_float_abi_single)
+#           define DMOD_ARCH	"riscv32-imafc-ilp32f"
+#       elif __riscv_xlen == 32
 #           define DMOD_ARCH	"RISCV32"
 #       elif __riscv_xlen == 64
 #           define DMOD_ARCH	"RISCV64"
