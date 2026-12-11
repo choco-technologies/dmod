@@ -13,6 +13,8 @@
 #   addresses through the GOT, which the loader relocates - the same as on the ARM, no table of relocations is needed. The relaxation
 #   of the linker is off (-mno-relax, --no-relax): a module is linked at the address 0, and the linker would turn a PC-relative access
 #   to the first 2 kB of it into an absolute one (lw a5,264(zero)), which is wrong once the module is loaded anywhere else.
+#   Without the relaxation nothing is addressed relative to gp, so there is no small data either (-msmall-data-limit=0): .sdata and
+#   .sbss would only be sections the linker scripts of the firmware and of the modules do not know.
 #================================================================================================================================
 set(DMOD_USE_STDLIB 	        OFF )
 set(DMOD_USE_STDIO  	        OFF )
@@ -75,7 +77,7 @@ find_program(RISCV32_GDB ${RISCV32_TOOLCHAIN_PREFIX}gdb)
 # ==============================================================================
 set(DMOD_ARCH "riscv32-imafc-ilp32f" CACHE STRING "Target architecture")
 set(DMOD_CPU "rv32imafc" CACHE STRING "Target CPU")
-set(RISCV32_ISA_FLAGS "-march=rv32imafc_zicsr_zifencei -mabi=ilp32f -mno-relax" CACHE STRING "Instruction set and ABI")
+set(RISCV32_ISA_FLAGS "-march=rv32imafc_zicsr_zifencei -mabi=ilp32f -mno-relax -msmall-data-limit=0" CACHE STRING "Instruction set and ABI")
 set(COMMON_DEFINE_FLAGS "-DDMOD_ARCH=\\\"${DMOD_ARCH}\\\" -DDMOD_CPU=\\\"${DMOD_CPU}\\\"")
 set(CPUCONFIG_CFLAGS "${RISCV32_ISA_FLAGS} -fstrict-volatile-bitfields ${COMMON_DEFINE_FLAGS}" CACHE STRING "C compiler flags")
 set(CPUCONFIG_CXXFLAGS "${RISCV32_ISA_FLAGS} -fstrict-volatile-bitfields ${COMMON_DEFINE_FLAGS}" CACHE STRING "C++ compiler flags")

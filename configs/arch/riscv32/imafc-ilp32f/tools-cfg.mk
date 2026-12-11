@@ -11,10 +11,10 @@ ifeq ($(CROSS_COMPILE),)
 	CROSS_COMPILE=riscv32-esp-elf-
 endif
 ifeq ($(CPUCONFIG_CFLAGS),)
-	CPUCONFIG_CFLAGS=-march=rv32imafc_zicsr_zifencei -mabi=ilp32f -mno-relax -fstrict-volatile-bitfields -DDMOD_ARCH="$(DMOD_ARCH)" -DDMOD_CPU="$(DMOD_CPU)"
+	CPUCONFIG_CFLAGS=-march=rv32imafc_zicsr_zifencei -mabi=ilp32f -mno-relax -msmall-data-limit=0 -fstrict-volatile-bitfields -DDMOD_ARCH="$(DMOD_ARCH)" -DDMOD_CPU="$(DMOD_CPU)"
 endif
 ifeq ($(CPUCONFIG_CXXFLAGS),)
-	CPUCONFIG_CXXFLAGS=-march=rv32imafc_zicsr_zifencei -mabi=ilp32f -mno-relax -fstrict-volatile-bitfields -DDMOD_ARCH="$(DMOD_ARCH)" -DDMOD_CPU="$(DMOD_CPU)"
+	CPUCONFIG_CXXFLAGS=-march=rv32imafc_zicsr_zifencei -mabi=ilp32f -mno-relax -msmall-data-limit=0 -fstrict-volatile-bitfields -DDMOD_ARCH="$(DMOD_ARCH)" -DDMOD_CPU="$(DMOD_CPU)"
 endif
 ifeq ($(CPUCONFIG_LDFLAGS),)
 	CPUCONFIG_LDFLAGS=-march=rv32imafc_zicsr_zifencei -mabi=ilp32f -mno-relax -Wl,--no-relax
