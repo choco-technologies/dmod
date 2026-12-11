@@ -629,6 +629,10 @@ bool Dmod_Ldr_LoadGot( Dmod_Context_t* Context )
                 continue;                       /* the table */
             }
             size_t* slot = (size_t*)&gotSection->Entries[i];
+            if( *slot == 0 )
+            {
+                continue;                       /* a NULL (an unresolved weak symbol, a pointer with no value) stays NULL */
+            }
             *slot += ( *slot >= textStart && *slot < textEnd ) ? codeBase : dataBase;
         }
     }
