@@ -74,6 +74,14 @@ SECTIONS
         __bss_end = .;
     } : bss
 
+    /* The words that the linker reserves for a dynamic linker in front of the GOT (.got.plt: -1 and 0 on the RISC-V, the address
+       of _DYNAMIC and zeros on the ARM and the x86_64) are not addresses in the module: they are kept out of the GOT, whose entries
+       the loader relocates. A module is linked statically and has no PLT, so the section has nothing else. */
+    .got.plt : 
+    {
+        *(.got.plt .igot.plt)
+    } : got
+
     .got : 
     {
         __got_start = .;
