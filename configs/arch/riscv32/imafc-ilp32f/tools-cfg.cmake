@@ -34,43 +34,60 @@ endif()
 # one is chosen with -DRISCV32_TOOLCHAIN_PREFIX=riscv32-unknown-elf-)
 set(RISCV32_TOOLCHAIN_PREFIX "riscv32-esp-elf-" CACHE STRING "Prefix of the riscv32 toolchain")
 
+# Where it is looked for: the PATH first; then, for Espressif's, where ESP-IDF installs it (its install.sh puts riscv32-esp-elf into
+# $IDF_TOOLS_PATH/tools/riscv32-esp-elf/<version>/riscv32-esp-elf/bin, also for the chips with a RISC-V ULP like the ESP32-S3, and only its
+# export.sh puts it into the PATH - which a non-interactive shell, e.g. a step of a CI job, does not run). The newest version is taken.
 find_program(RISCV32_GCC ${RISCV32_TOOLCHAIN_PREFIX}gcc)
-if(NOT RISCV32_GCC)
-    message(FATAL_ERROR "RISC-V GCC compiler not found (${RISCV32_TOOLCHAIN_PREFIX}gcc)")
+if(NOT RISCV32_GCC AND RISCV32_TOOLCHAIN_PREFIX STREQUAL "riscv32-esp-elf-")
+    set(_riscv32_esp_tool_dirs "")
+    foreach(_idf_tools_root "$ENV{IDF_TOOLS_PATH}" "/tools/.espressif" "$ENV{HOME}/.espressif")
+        if(NOT "${_idf_tools_root}" STREQUAL "" AND IS_DIRECTORY "${_idf_tools_root}/tools/riscv32-esp-elf")
+            file(GLOB _dirs LIST_DIRECTORIES true "${_idf_tools_root}/tools/riscv32-esp-elf/*/riscv32-esp-elf/bin")
+            list(SORT _dirs ORDER DESCENDING)
+            list(APPEND _riscv32_esp_tool_dirs ${_dirs})
+        endif()
+    endforeach()
+    find_program(RISCV32_GCC ${RISCV32_TOOLCHAIN_PREFIX}gcc HINTS ${_riscv32_esp_tool_dirs} NO_DEFAULT_PATH)
 endif()
+if(NOT RISCV32_GCC)
+    message(FATAL_ERROR "RISC-V GCC compiler not found (${RISCV32_TOOLCHAIN_PREFIX}gcc: not in the PATH, nor installed by ESP-IDF in "
+        "IDF_TOOLS_PATH='$ENV{IDF_TOOLS_PATH}', /tools/.espressif, ~/.espressif)")
+endif()
+# (the other tools of the toolchain are next to its compiler)
+get_filename_component(RISCV32_TOOLCHAIN_BIN_DIR "${RISCV32_GCC}" DIRECTORY)
 
-find_program(RISCV32_GXX ${RISCV32_TOOLCHAIN_PREFIX}g++)
+find_program(RISCV32_GXX ${RISCV32_TOOLCHAIN_PREFIX}g++ HINTS ${RISCV32_TOOLCHAIN_BIN_DIR})
 if(NOT RISCV32_GXX)
     message(FATAL_ERROR "RISC-V G++ compiler not found (${RISCV32_TOOLCHAIN_PREFIX}g++)")
 endif()
 
-find_program(RISCV32_LD ${RISCV32_TOOLCHAIN_PREFIX}ld)
+find_program(RISCV32_LD ${RISCV32_TOOLCHAIN_PREFIX}ld HINTS ${RISCV32_TOOLCHAIN_BIN_DIR})
 if(NOT RISCV32_LD)
     message(FATAL_ERROR "RISC-V linker not found (${RISCV32_TOOLCHAIN_PREFIX}ld)")
 endif()
 
-find_program(RISCV32_OBJDUMP ${RISCV32_TOOLCHAIN_PREFIX}objdump)
+find_program(RISCV32_OBJDUMP ${RISCV32_TOOLCHAIN_PREFIX}objdump HINTS ${RISCV32_TOOLCHAIN_BIN_DIR})
 if(NOT RISCV32_OBJDUMP)
     message(FATAL_ERROR "RISC-V objdump not found (${RISCV32_TOOLCHAIN_PREFIX}objdump)")
 endif()
 
-find_program(RISCV32_OBJCOPY ${RISCV32_TOOLCHAIN_PREFIX}objcopy)
+find_program(RISCV32_OBJCOPY ${RISCV32_TOOLCHAIN_PREFIX}objcopy HINTS ${RISCV32_TOOLCHAIN_BIN_DIR})
 if(NOT RISCV32_OBJCOPY)
     message(FATAL_ERROR "RISC-V objcopy not found (${RISCV32_TOOLCHAIN_PREFIX}objcopy)")
 endif()
 
-find_program(RISCV32_AR ${RISCV32_TOOLCHAIN_PREFIX}ar)
+find_program(RISCV32_AR ${RISCV32_TOOLCHAIN_PREFIX}ar HINTS ${RISCV32_TOOLCHAIN_BIN_DIR})
 if(NOT RISCV32_AR)
     message(FATAL_ERROR "RISC-V ar not found (${RISCV32_TOOLCHAIN_PREFIX}ar)")
 endif()
 
-find_program(RISCV32_SIZE ${RISCV32_TOOLCHAIN_PREFIX}size)
+find_program(RISCV32_SIZE ${RISCV32_TOOLCHAIN_PREFIX}size HINTS ${RISCV32_TOOLCHAIN_BIN_DIR})
 if(NOT RISCV32_SIZE)
     message(FATAL_ERROR "RISC-V size not found (${RISCV32_TOOLCHAIN_PREFIX}size)")
 endif()
 
 # (optional: only the debugging needs it)
-find_program(RISCV32_GDB ${RISCV32_TOOLCHAIN_PREFIX}gdb)
+find_program(RISCV32_GDB ${RISCV32_TOOLCHAIN_PREFIX}gdb HINTS ${RISCV32_TOOLCHAIN_BIN_DIR})
 
 # ==============================================================================
 #                         CMake Configuration
