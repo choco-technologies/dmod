@@ -25,8 +25,11 @@ architecture without `DMOD_USE_RELDYN` is loaded as before.
   options, `-Wl,-q`) keeps the relocations in the ELF. `scripts/reldyn.cmake` reads them with `readelf` and writes `<module>_reldyn.c`:
   the table, in the section `.got`. The module is linked with it. The table is behind the code and the data, so it moves nothing
   of them: the offsets are the same in both links.
-- The table has the words that hold an address (`R_XTENSA_32`, `R_XTENSA_PLT`). It does not have the words in `.header`, `.inputs`
-  and `.outputs`: the loader relocates them itself (`Dmod_Ldr_LoadHeader/LoadInput/LoadOutput`).
+- The table has the words that hold an address (`R_XTENSA_32`, `R_XTENSA_PLT`, `R_RISCV_32`). It does not have the words in `.header`,
+  `.inputs` and `.outputs`: the loader relocates them itself (`Dmod_Ldr_LoadHeader/LoadInput/LoadOutput`). The addresses of the undefined
+  weak symbols are left out: they are 0 (NULL) and stay 0.
+- A relocation of an absolute address that the loader cannot apply (e.g. `R_RISCV_64`, `R_RISCV_RVC_LUI`, TLS) stops the build: the module
+  would run with an address linked at zero.
 - `Dmod_Ldr_LoadGot` (`dmod_ldr.c`) with `DMOD_USE_RELDYN` adds the address of the load to the words that the table points at.
 
 ## The code is executed at another address than it is written at
@@ -60,7 +63,34 @@ empty `.got` and calls the unrelocated `print_usage` address (`0x1a4`). Rebuild
 and redistribute that module with the current Xtensa profile; accepting the
 old binary would stop the processor in its exception handler.
 
+## The RISC-V: the instructions with an absolute address
+
+The code of a module is position independent on the RISC-V (`-fPIC`: `auipc` and the GOT), but the static libraries of the toolchain
+are not: libgcc of `riscv32-esp-elf` reaches its data with `lui`/`addi` (e.g. `__udivdi3`, which every 64-bit division pulls in,
+reads `__clz_tab` so). Such an address is not in a word but split into two instructions: the high 20 bits in `lui`
+(`R_RISCV_HI20`), the low 12 bits in an I-type (`addi`, a load, `jalr`: `R_RISCV_LO12_I`) or an S-type instruction (a store:
+`R_RISCV_LO12_S`). The low 12 bits are signed, so the high part depends on all of the address (`(address + 0x800) >> 12`): the loader
+needs the whole address that the instruction was linked with, not only the instruction.
+
+When a module has such instructions, `reldyn.cmake` writes the table with the magic `3` (`DMOD_RELDYN_MAGIC_RISCV`):
+
+| words | what |
+|-------|------|
+| 1 | the magic `3` |
+| 1 | the number of the words that hold an address (W) |
+| 3 | the numbers of the pairs of `lui`, of the I-type and of the S-type instructions (H, I, S) |
+| W | the offsets of the words, ascending |
+| 2 × (H + I + S) | the pairs: the offset of the instruction, the address in it as linked; the `lui` first, then the I-type, then the S-type, each ascending |
+
+A module without such instructions has the table of the magic `1` (the format of the Xtensa). The loader (`Reldyn_Apply`,
+`dmod_ldr.c`) checks all of the table before it changes anything: the offsets in the module before `.got`, ascending, an instruction
+aligned to 2 bytes (the compressed instructions), its opcode of the kind the table says (`lui`; OP-IMM, LOAD, LOAD-FP, JALR; STORE,
+STORE-FP), the address in the module. Then it writes the address of the load plus the linked address into the immediate of each
+instruction (the code base for an address in `.text`, as for the words). `Dmod_SyncCode()` (`fence.i`) is called after the whole
+module is loaded, as on the other architectures.
+
 ## Other architectures
 
 An architecture with the same problem sets `DMOD_USE_RELDYN` in its profile and adds the relocation types of its own to
-`scripts/reldyn.cmake` (now `R_XTENSA_32` and `R_XTENSA_PLT`).
+`scripts/reldyn.cmake` (now `R_XTENSA_32`, `R_XTENSA_PLT`, `R_RISCV_32`, and the instructions `R_RISCV_HI20`, `R_RISCV_LO12_I`,
+`R_RISCV_LO12_S`).

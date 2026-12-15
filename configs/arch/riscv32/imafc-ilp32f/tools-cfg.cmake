@@ -10,7 +10,10 @@
 #   the platform, and Zcmp has a silicon bug on the ESP32-P4 (an interrupt is taken with MIE clear when cm.push runs).
 #
 #   GCC makes position independent code for the RISC-V (-fPIC, -fPIE): the data of the module is reached relative to the PC and the
-#   addresses through the GOT, which the loader relocates - the same as on the ARM, no table of relocations is needed. The relaxation
+#   addresses through the GOT, which the loader relocates. The static libraries of the toolchain are not position independent, though
+#   (libgcc: e.g. __udivdi3 takes the address of __clz_tab with lui/addi), and the pointers in the data are absolute words: the modules
+#   are relocated by the table of the relocations in the section .got, as on the Xtensa (DMOD_USE_RELDYN, docs/reldyn.md: the words
+#   and the instructions with an absolute address, the magic DMOD_RELDYN_MAGIC_RISCV). The relaxation
 #   of the linker is off (-mno-relax, --no-relax): a module is linked at the address 0, and the linker would turn a PC-relative access
 #   to the first 2 kB of it into an absolute one (lw a5,264(zero)), which is wrong once the module is loaded anywhere else.
 #   Without the relaxation nothing is addressed relative to gp, so there is no small data either (-msmall-data-limit=0): .sdata and
@@ -95,7 +98,9 @@ find_program(RISCV32_GDB ${RISCV32_TOOLCHAIN_PREFIX}gdb HINTS ${RISCV32_TOOLCHAI
 set(DMOD_ARCH "riscv32-imafc-ilp32f" CACHE STRING "Target architecture")
 set(DMOD_CPU "rv32imafc" CACHE STRING "Target CPU")
 set(RISCV32_ISA_FLAGS "-march=rv32imafc_zicsr_zifencei -mabi=ilp32f -mno-relax -msmall-data-limit=0" CACHE STRING "Instruction set and ABI")
-set(COMMON_DEFINE_FLAGS "-DDMOD_ARCH=\\\"${DMOD_ARCH}\\\" -DDMOD_CPU=\\\"${DMOD_CPU}\\\"")
+# the modules are relocated by the table of the relocations in the section .got (see the top and docs/reldyn.md)
+set(DMOD_USE_RELDYN ON CACHE BOOL "Relocate the modules by the table of the words with addresses, in place of the GOT")
+set(COMMON_DEFINE_FLAGS "-DDMOD_ARCH=\\\"${DMOD_ARCH}\\\" -DDMOD_CPU=\\\"${DMOD_CPU}\\\" -DDMOD_USE_RELDYN=1")
 set(CPUCONFIG_CFLAGS "${RISCV32_ISA_FLAGS} -fstrict-volatile-bitfields ${COMMON_DEFINE_FLAGS}" CACHE STRING "C compiler flags")
 set(CPUCONFIG_CXXFLAGS "${RISCV32_ISA_FLAGS} -fstrict-volatile-bitfields ${COMMON_DEFINE_FLAGS}" CACHE STRING "C++ compiler flags")
 set(CPUCONFIG_ASMFLAGS "${RISCV32_ISA_FLAGS} ${COMMON_DEFINE_FLAGS}" CACHE STRING "ASM compiler flags")

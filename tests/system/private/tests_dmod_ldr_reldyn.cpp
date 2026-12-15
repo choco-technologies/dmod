@@ -8,7 +8,7 @@
 class DmodReldynTest : public ::testing::Test
 {
 protected:
-    alignas(size_t) unsigned char data[256] = {};
+    alignas(4096) unsigned char data[4096] = {};   // (at a page: the low 12 bits of an address in it are known)
     Dmod_ModuleHeader_t header = {};
     Dmod_ModuleFooter_t footer = {};
     Dmod_Context_t context = {};
@@ -121,4 +121,89 @@ TEST_F(DmodReldynTest, RelocatesLinkerEntriesBeforeTheMagic)
     ASSERT_TRUE(Dmod_Ldr_LoadGot(&context));
     EXPECT_EQ(table[0], reinterpret_cast<size_t>(data) + 96);
     EXPECT_EQ(*literal, reinterpret_cast<size_t>(data) + 64);
+}
+
+// The RISC-V: the static libraries of the toolchain are not position independent (libgcc's __udivdi3 takes the address of __clz_tab
+// with lui/addi), so the table has the instructions with a part of an absolute address too, after the words: the magic
+// DMOD_RELDYN_MAGIC_RISCV, the count of the words, the counts of the pairs of each kind (lui, I-type, S-type), the words, the pairs
+// (offset of the instruction, the address it was linked with). The instructions are aligned to 2 bytes only (compressed code).
+class DmodReldynRiscvTest : public DmodReldynTest
+{
+protected:
+    static constexpr size_t Lui  = 42;          // lui  a1, %hi(target)
+    static constexpr size_t Addi = 46;          // addi a1, a1, %lo(target)
+    static constexpr size_t Sw   = 50;          // sw   a0, %lo(target)(a1)
+    static constexpr size_t Word = 64;          // a pointer in the data
+    static constexpr size_t Target = 200;       // the address in them, as linked
+
+    size_t* table = nullptr;
+
+    static uint32_t Read( const unsigned char* Place )
+    {
+        uint32_t insn;
+        memcpy( &insn, Place, sizeof( insn ) );
+        return insn;
+    }
+    static void Write( unsigned char* Place, uint32_t Insn )
+    {
+        memcpy( Place, &Insn, sizeof( Insn ) );
+    }
+
+    void SetUp() override
+    {
+        DmodReldynTest::SetUp();
+        Write( data + Lui,  0x000005b7u );
+        Write( data + Addi, 0x00058593u );
+        Write( data + Sw,   0x00a5a023u );
+        *reinterpret_cast<size_t*>( data + Word ) = 16;
+        table = reinterpret_cast<size_t*>( data + footer.Got.SectionStart );
+        const size_t entries[] = { DMOD_RELDYN_MAGIC_RISCV, 1, 1, 1, 1, Word, Lui, Target, Addi, Target, Sw, Target };
+        memcpy( table, entries, sizeof( entries ) );
+        footer.Got.SectionSize = sizeof( entries );
+    }
+};
+
+TEST_F(DmodReldynRiscvTest, PatchesTheAddressIntoTheInstructions)
+{
+    ASSERT_TRUE(Dmod_Ldr_LoadGot(&context));
+    uint32_t expected = (uint32_t)( reinterpret_cast<size_t>(data) + Target );
+    uint32_t hi = Read( data + Lui ) & 0xFFFFF000u;
+    uint32_t addi = Read( data + Addi );
+    uint32_t sw = Read( data + Sw );
+    uint32_t loI = (uint32_t)( (int32_t)addi >> 20 );
+    uint32_t loS = (uint32_t)( (int32_t)( sw & 0xFE000000u ) >> 20 ) | ( ( sw >> 7 ) & 0x1Fu );
+    EXPECT_EQ(hi + loI, expected);
+    EXPECT_EQ(hi + loS, expected);
+    EXPECT_EQ(Read( data + Lui ) & 0xFFFu, 0x5b7u);                      // the register and the opcode stay
+    EXPECT_EQ(addi & 0x000FFFFFu, 0x00058593u);
+    EXPECT_EQ(sw & 0x01FFF07Fu, 0x00a5a023u);
+    EXPECT_EQ(*reinterpret_cast<size_t*>( data + Word ), reinterpret_cast<size_t>(data) + 16);
+}
+
+// The low 12 bits of an address are signed in the instruction: the high part is rounded up when they are 0x800 or more
+TEST_F(DmodReldynRiscvTest, CarriesTheSignOfTheLowPart)
+{
+    table[7] = table[9] = table[11] = 0x900;    // the module is at a page: the low 12 bits of the address are 0x900
+    ASSERT_TRUE(Dmod_Ldr_LoadGot(&context));
+    uint32_t address = (uint32_t)( reinterpret_cast<size_t>(data) + 0x900 );
+    EXPECT_EQ(Read( data + Lui ) & 0xFFFFF000u, ( address & 0xFFFFF000u ) + 0x1000u);
+    EXPECT_EQ((uint32_t)( (int32_t)Read( data + Addi ) >> 20 ), (uint32_t)-0x700);
+}
+
+TEST_F(DmodReldynRiscvTest, RejectsAnInstructionOfAnotherKind)
+{
+    table[6] = Addi;                            // the lui is said to be at the addi
+    table[8] = Lui;
+    EXPECT_FALSE(Dmod_Ldr_LoadGot(&context));
+    EXPECT_EQ(Read( data + Addi ), 0x00058593u);                         // nothing was changed
+    EXPECT_EQ(*reinterpret_cast<size_t*>( data + Word ), 16u);
+}
+
+TEST_F(DmodReldynRiscvTest, RejectsCountsBeyondTheSection)
+{
+    const size_t entries[] = { DMOD_RELDYN_MAGIC_RISCV, 0, 0, 0, 100 };   // 100 pairs of the S-type in a section of 5 words
+    memcpy( table, entries, sizeof( entries ) );
+    footer.Got.SectionSize = sizeof( entries );
+    EXPECT_FALSE(Dmod_Ldr_LoadGot(&context));                            // no table: the words are taken as offsets, 3 is not one
+    EXPECT_EQ(Read( data + Sw ), 0x00a5a023u);
 }

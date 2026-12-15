@@ -23,6 +23,11 @@ extern bool               Dmod_Hlp_InitPointer( Dmod_Context_t* Context, void** 
     the tools that load a module on the host check every word of the section to be an offset in the module; no offset of the table
     (a multiple of 4, behind the header) and no address of the GOT is 1 */
 #define DMOD_RELDYN_MAGIC           1u
+/** Starts the table of the RISC-V: after the count of the words, the counts of the instructions that hold a part of an absolute address
+    (lui - the high 20 bits, I-type and S-type - the low 12 bits), then the offsets of the words and the pairs (offset of the instruction,
+    the address in it as linked) of each kind. The code of the module is position independent, but the static libraries of the
+    toolchain (libgcc) are not. Odd for the same reason as DMOD_RELDYN_MAGIC */
+#define DMOD_RELDYN_MAGIC_RISCV     3u
 extern void*               Dmod_Hlp_CodeAddress( void* Address );
 extern bool                Dmod_Hlp_InitCodePointer( Dmod_Context_t* Context, void** PointerRef, const char* PointerName );
 #else
