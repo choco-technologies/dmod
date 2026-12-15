@@ -490,8 +490,96 @@ static bool LoadGot_Crossplatform( Dmod_Context_t* Context )
 }
 
 #ifdef DMOD_USE_RELDYN
+/** The instructions that hold a part of an absolute address (the table of DMOD_RELDYN_MAGIC_RISCV, see docs/reldyn.md) */
+typedef enum
+{
+    Reldyn_Insn_RiscvHi20,                      /* lui: bits 31..12 of the address, rounded up when its low 12 bits are negative */
+    Reldyn_Insn_RiscvLo12I,                     /* addi, a load, jalr (I-type): the low 12 bits in bits 31..20 */
+    Reldyn_Insn_RiscvLo12S,                     /* a store (S-type): the low 12 bits in bits 31..25 and 11..7 */
+
+    Reldyn_Insn_Count
+} Reldyn_Insn_t;
+
+/** Where the parts of the table of the relocations are in the section .got (indexes of its words) */
+typedef struct
+{
+    bool   HasMagic;                            /* false: a module of the first format, the whole section is the offsets */
+    size_t TableFirst;                          /* the magic; the words before it and from TableEnd on are entries of the GOT */
+    size_t TableEnd;
+    size_t WordsFirst;                          /* the offsets of the words that hold an address */
+    size_t WordsEnd;
+    size_t InsnFirst[Reldyn_Insn_Count];        /* the pairs (offset of the instruction, the address in it as linked) of each kind */
+    size_t InsnEnd[Reldyn_Insn_Count];
+} Reldyn_Table_t;
+
 /**
- * @brief Checks the offsets of the table of the relocations before any word of the module is changed
+ * @brief Reads the counts that follow the magic at Index, when they fit into the section
+ *
+ * @return true when a table starts at Index
+ */
+static bool Reldyn_ReadTable( const Dmod_GotSection_t* GotSection, size_t NumberOfEntries, size_t Index, Reldyn_Table_t* Table )
+{
+    size_t magic = (size_t)GotSection->Entries[Index];
+    size_t kinds = ( magic == DMOD_RELDYN_MAGIC_RISCV ) ? Reldyn_Insn_Count : 0;
+    if( ( magic != DMOD_RELDYN_MAGIC && magic != DMOD_RELDYN_MAGIC_RISCV ) || Index + 2 + kinds > NumberOfEntries )
+    {
+        return false;
+    }
+
+    size_t next = Index + 2 + kinds;            /* behind the counts */
+    size_t remaining = NumberOfEntries - next;
+    size_t words = (size_t)GotSection->Entries[Index + 1];
+    if( words > remaining )
+    {
+        return false;
+    }
+    Table->WordsFirst = next;
+    Table->WordsEnd   = next + words;
+    next      += words;
+    remaining -= words;
+    for(size_t kind = 0; kind < Reldyn_Insn_Count; kind++)
+    {
+        size_t pairs = ( kind < kinds ) ? (size_t)GotSection->Entries[Index + 2 + kind] : 0;
+        if( pairs > remaining / 2 )
+        {
+            return false;
+        }
+        Table->InsnFirst[kind] = next;
+        Table->InsnEnd[kind]   = next + 2 * pairs;
+        next      += 2 * pairs;
+        remaining -= 2 * pairs;
+    }
+    Table->HasMagic   = true;
+    Table->TableFirst = Index;
+    Table->TableEnd   = next;
+    return true;
+}
+
+/**
+ * @brief Finds the table of the relocations among the entries of the GOT: the first magic whose counts fit into the section
+ */
+static void Reldyn_FindTable( const Dmod_GotSection_t* GotSection, size_t NumberOfEntries, Reldyn_Table_t* Table )
+{
+    memset( Table, 0, sizeof( *Table ) );
+    for(size_t i = 0; i < NumberOfEntries; i++)
+    {
+        if( Reldyn_ReadTable( GotSection, NumberOfEntries, i, Table ) )
+        {
+            return;
+        }
+    }
+    memset( Table, 0, sizeof( *Table ) );       /* (a partial read) */
+    Table->TableEnd = NumberOfEntries;          /* no magic: the first format, all of the section is the offsets of the words */
+    Table->WordsEnd = NumberOfEntries;
+    for(size_t kind = 0; kind < Reldyn_Insn_Count; kind++)
+    {
+        Table->InsnFirst[kind] = NumberOfEntries;
+        Table->InsnEnd[kind]   = NumberOfEntries;
+    }
+}
+
+/**
+ * @brief Checks the offsets of the words that hold an address before any word of the module is changed
  *
  * Every offset is of a whole word that lies before the .got section, and the offsets ascend (reldyn.cmake sorts them). A table without
  * the magic (a module of the first format) must be the whole section: there the order is the only thing that tells the table from the
@@ -517,6 +605,120 @@ static bool Reldyn_TableIsValid( Dmod_Context_t* Context, const Dmod_GotSection_
             DMOD_LOG_ERROR("Cannot load module '%s' - its relocation table is not in order at index %d (an entry of the GOT in a table "
                 "without the magic): rebuild the module with the current DMOD\n", Dmod_Context_GetModuleName(Context), (int)i);
             return false;
+        }
+    }
+    return true;
+}
+
+/** An instruction of the module (32 bits, aligned to 2 bytes only: the compressed instructions of the RISC-V; little endian) */
+static uint32_t Reldyn_ReadInsn( const uint8_t* Address )
+{
+    uint32_t insn;
+    memcpy( &insn, Address, sizeof( insn ) );
+    return insn;
+}
+
+/** Does the major opcode (bits 6..0) of Insn take the part of an address of the Kind */
+static bool Reldyn_InsnFits( Reldyn_Insn_t Kind, uint32_t Insn )
+{
+    uint32_t opcode = Insn & 0x7Fu;
+    switch( Kind )
+    {
+        case Reldyn_Insn_RiscvHi20:  return opcode == 0x37u;                                         /* LUI */
+        case Reldyn_Insn_RiscvLo12I: return opcode == 0x13u || opcode == 0x03u || opcode == 0x07u    /* OP-IMM, LOAD, LOAD-FP */
+                                         || opcode == 0x67u;                                         /* JALR */
+        case Reldyn_Insn_RiscvLo12S: return opcode == 0x23u || opcode == 0x27u;                      /* STORE, STORE-FP */
+        default:                     return false;
+    }
+}
+
+/** Insn with the part of Address that the Kind holds in place of the one it was linked with */
+static uint32_t Reldyn_PatchInsn( Reldyn_Insn_t Kind, uint32_t Insn, uint32_t Address )
+{
+    switch( Kind )
+    {
+        case Reldyn_Insn_RiscvHi20:  return ( Insn & 0x00000FFFu ) | ( ( Address + 0x800u ) & 0xFFFFF000u );
+        case Reldyn_Insn_RiscvLo12I: return ( Insn & 0x000FFFFFu ) | ( ( Address & 0xFFFu ) << 20 );
+        case Reldyn_Insn_RiscvLo12S: return ( Insn & 0x01FFF07Fu ) | ( ( ( Address >> 5 ) & 0x7Fu ) << 25 ) | ( ( Address & 0x1Fu ) << 7 );
+        default:                     return Insn;
+    }
+}
+
+/**
+ * @brief Checks the pairs of the instructions before any word of the module is changed: each is a whole instruction of the code before
+ *        the section .got, of the kind that the table says (its opcode), the address it holds is in the module, the offsets ascend
+ *
+ * @return true when the pairs can be applied
+ */
+static bool Reldyn_InsnAreValid( Dmod_Context_t* Context, const Dmod_GotSection_t* GotSection, const Reldyn_Table_t* Table, size_t GotStart )
+{
+    for(size_t kind = 0; kind < Reldyn_Insn_Count; kind++)
+    {
+        for(size_t i = Table->InsnFirst[kind]; i < Table->InsnEnd[kind]; i += 2)
+        {
+            size_t offset = (size_t)GotSection->Entries[i];
+            size_t target = (size_t)GotSection->Entries[i + 1];
+            bool inOrder = i == Table->InsnFirst[kind] || offset > (size_t)GotSection->Entries[i - 2];
+            if( offset % 2 != 0 || offset + sizeof(uint32_t) > GotStart || target > Context->Size || !inOrder
+             || !Reldyn_InsnFits( (Reldyn_Insn_t)kind, Reldyn_ReadInsn( (const uint8_t*)Context->Data + offset ) ) )
+            {
+                DMOD_LOG_ERROR("Cannot load module '%s' - invalid relocation of an instruction (kind %d) at index %d: offset 0x%08X, "
+                    "address 0x%08X\n", Dmod_Context_GetModuleName(Context), (int)kind, (int)i, (unsigned)offset, (unsigned)target);
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Applies the table of the relocations that the section .got has (see docs/reldyn.md)
+ *
+ * The section is not (only) a GOT but has the table: the magic, the counts, the offsets of the words in the module that hold an
+ * address and (DMOD_RELDYN_MAGIC_RISCV) the instructions that hold a part of one. Each of those addresses gets the address of the
+ * load added. The rest of the section are the entries of the GOT that the linker made (the addresses that the code loads through it):
+ * the same is added to them. An address of the code gets the one that the code is executed from (Dmod_Hlp_CodeAddress). A section
+ * without the magic (a module built before it) is the table of the words only. Everything is checked before anything is changed.
+ *
+ * @return true when the module is relocated
+ */
+static bool Reldyn_Apply( Dmod_Context_t* Context, Dmod_GotSection_t* GotSection, size_t NumberOfEntries )
+{
+    Dmod_ModuleFooter_t* footer = Context->Footer;
+    size_t dataBase  = (size_t)Context->Data;
+    size_t codeBase  = (size_t)Dmod_Hlp_CodeAddress( Context->Data );
+    size_t textStart = footer->Text.SectionStart;
+    size_t textEnd   = footer->Text.SectionStart + footer->Text.SectionSize;
+    Reldyn_Table_t table;
+
+    Reldyn_FindTable( GotSection, NumberOfEntries, &table );
+    if( !Reldyn_TableIsValid( Context, GotSection, table.WordsFirst, table.WordsEnd, footer->Got.SectionStart )
+     || !Reldyn_InsnAreValid( Context, GotSection, &table, footer->Got.SectionStart ) )
+    {
+        return false;
+    }
+    for(size_t i = table.WordsFirst; i < table.WordsEnd; i++)
+    {
+        size_t* word = (size_t*)( Context->Data + (size_t)GotSection->Entries[i] );
+        *word += ( *word >= textStart && *word < textEnd ) ? codeBase : dataBase;
+    }
+    for(size_t kind = 0; kind < Reldyn_Insn_Count; kind++)
+    {
+        for(size_t i = table.InsnFirst[kind]; i < table.InsnEnd[kind]; i += 2)
+        {
+            uint8_t* place  = (uint8_t*)Context->Data + (size_t)GotSection->Entries[i];
+            size_t   target = (size_t)GotSection->Entries[i + 1];
+            size_t   address = target + ( ( target >= textStart && target < textEnd ) ? codeBase : dataBase );
+            uint32_t insn = Reldyn_PatchInsn( (Reldyn_Insn_t)kind, Reldyn_ReadInsn( place ), (uint32_t)address );
+            memcpy( place, &insn, sizeof( insn ) );
+        }
+    }
+    for(size_t i = 0; table.HasMagic && i < NumberOfEntries; i++)
+    {
+        if( i < table.TableFirst || i >= table.TableEnd )
+        {
+            size_t* slot = (size_t*)&GotSection->Entries[i];
+            *slot += ( *slot >= textStart && *slot < textEnd ) ? codeBase : dataBase;
         }
     }
     return true;
@@ -585,52 +787,9 @@ bool Dmod_Ldr_LoadGot( Dmod_Context_t* Context )
     size_t numberOfEntries = got->SectionSize / sizeof( gotSection->Entries[0] );
 
 #ifdef DMOD_USE_RELDYN
-    /* The section is not (only) a GOT but has the table of the relocations: DMOD_RELDYN_MAGIC, the number of the offsets and the
-       offsets of the words in the module that hold an address (see docs/reldyn.md). Each of those words gets the address of the
-       load added. The rest of the section are the entries of the GOT that the linker made (the addresses that the code loads
-       through it): the same is added to them. An address of the code gets the one that the code is executed from
-       (Dmod_Hlp_CodeAddress). A section without the magic (a module built before it) is the table only. */
-    size_t dataBase = (size_t)Context->Data;
-    size_t codeBase = (size_t)Dmod_Hlp_CodeAddress( Context->Data );
-    size_t textStart = footer->Text.SectionStart;
-    size_t textEnd   = footer->Text.SectionStart + footer->Text.SectionSize;
-
-    size_t tableFirst = 0;                      /* the first word that is not an entry of the GOT */
-    size_t offsetsFirst = 0;                    /* the first offset */
-    size_t offsetsEnd = numberOfEntries;        /* behind the last offset */
-    for(size_t i = 0; i + 1 < numberOfEntries; i++)
-    {
-        if( (size_t)gotSection->Entries[i] == DMOD_RELDYN_MAGIC && (size_t)gotSection->Entries[i + 1] <= numberOfEntries - i - 2 )
-        {
-            tableFirst   = i;
-            offsetsFirst = i + 2;
-            offsetsEnd   = i + 2 + (size_t)gotSection->Entries[i + 1];
-            break;
-        }
-    }
-    bool hasMagic = offsetsFirst != 0;
-
-    if( !Reldyn_TableIsValid( Context, gotSection, offsetsFirst, offsetsEnd, got->SectionStart ) )
+    if( !Reldyn_Apply( Context, gotSection, numberOfEntries ) )
     {
         return false;
-    }
-    for(size_t i = offsetsFirst; i < offsetsEnd; i++)
-    {
-        size_t offset = (size_t)gotSection->Entries[i];
-        size_t* word = (size_t*)( Context->Data + offset );
-        *word += ( *word >= textStart && *word < textEnd ) ? codeBase : dataBase;
-    }
-    if( hasMagic )
-    {
-        for(size_t i = 0; i < numberOfEntries; i++)
-        {
-            if( i >= tableFirst && i < offsetsEnd )
-            {
-                continue;                       /* the table */
-            }
-            size_t* slot = (size_t*)&gotSection->Entries[i];
-            *slot += ( *slot >= textStart && *slot < textEnd ) ? codeBase : dataBase;
-        }
     }
 #else
     for(size_t i = 0; i < numberOfEntries; i++)
