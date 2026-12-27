@@ -8,8 +8,62 @@
  */
 
 #include <stddef.h>
+#include <stdint.h>
 #pragma GCC push_options
 #pragma GCC optimize ("no-tree-loop-distribute-patterns")
+
+/*
+ * The copies and fills move words once the pointers are aligned (four at a time): byte loops made every memcpy of a module,
+ * a frame of a display among them, several times slower than the memory. Source and destination that are not aligned alike
+ * are copied by bytes.
+ */
+typedef uint32_t __attribute__((__may_alias__)) word_t;
+
+#define WORD_BYTES      sizeof(word_t)
+#define BLOCK_BYTES     (4U * WORD_BYTES)
+
+static void copy_forward(unsigned char *d, const unsigned char *s, size_t n)
+{
+    if ((((uintptr_t)d ^ (uintptr_t)s) & (WORD_BYTES - 1U)) == 0U)
+    {
+        for (; n != 0U && ((uintptr_t)d & (WORD_BYTES - 1U)) != 0U; n--)
+            *d++ = *s++;
+        word_t *to = (word_t *)d;
+        const word_t *from = (const word_t *)s;
+        for (; n >= BLOCK_BYTES; n -= BLOCK_BYTES, to += 4, from += 4)
+        {
+            word_t a = from[0], b = from[1], c = from[2], e = from[3];
+            to[0] = a;
+            to[1] = b;
+            to[2] = c;
+            to[3] = e;
+        }
+        for (; n >= WORD_BYTES; n -= WORD_BYTES)
+            *to++ = *from++;
+        d = (unsigned char *)to;
+        s = (const unsigned char *)from;
+    }
+    while (n--)
+        *d++ = *s++;
+}
+
+/* from the end: d and s point behind the last byte */
+static void copy_backward(unsigned char *d, const unsigned char *s, size_t n)
+{
+    if ((((uintptr_t)d ^ (uintptr_t)s) & (WORD_BYTES - 1U)) == 0U)
+    {
+        for (; n != 0U && ((uintptr_t)d & (WORD_BYTES - 1U)) != 0U; n--)
+            *--d = *--s;
+        word_t *to = (word_t *)d;
+        const word_t *from = (const word_t *)s;
+        for (; n >= WORD_BYTES; n -= WORD_BYTES)
+            *--to = *--from;
+        d = (unsigned char *)to;
+        s = (const unsigned char *)from;
+    }
+    while (n--)
+        *--d = *--s;
+}
 
 /**
  * @brief Set memory to a specified value
@@ -18,12 +72,24 @@ void *memset(void *s, int c, size_t n)
 {
     unsigned char *p = (unsigned char *)s;
     unsigned char value = (unsigned char)c;
-    
-    while (n--)
-    {
+
+    for (; n != 0U && ((uintptr_t)p & (WORD_BYTES - 1U)) != 0U; n--)
         *p++ = value;
+    word_t *w = (word_t *)p;
+    word_t pattern = (word_t)value * 0x01010101U;
+    for (; n >= BLOCK_BYTES; n -= BLOCK_BYTES, w += 4)
+    {
+        w[0] = pattern;
+        w[1] = pattern;
+        w[2] = pattern;
+        w[3] = pattern;
     }
-    
+    for (; n >= WORD_BYTES; n -= WORD_BYTES)
+        *w++ = pattern;
+    p = (unsigned char *)w;
+    while (n--)
+        *p++ = value;
+
     return s;
 }
 
@@ -33,14 +99,7 @@ void *memset(void *s, int c, size_t n)
  */
 void *memcpy(void *dest, const void *src, size_t n)
 {
-    unsigned char *d = (unsigned char *)dest;
-    const unsigned char *s = (const unsigned char *)src;
-    
-    while (n--)
-    {
-        *d++ = *s++;
-    }
-    
+    copy_forward((unsigned char *)dest, (const unsigned char *)src, n);
     return dest;
 }
 
@@ -72,26 +131,12 @@ void *memmove(void *dest, const void *src, size_t n)
 {
     unsigned char *d = (unsigned char *)dest;
     const unsigned char *s = (const unsigned char *)src;
-    
+
     if (d < s)
-    {
-        /* Copy forward */
-        while (n--)
-        {
-            *d++ = *s++;
-        }
-    }
+        copy_forward(d, s, n);
     else if (d > s)
-    {
-        /* Copy backward */
-        d += n;
-        s += n;
-        while (n--)
-        {
-            *--d = *--s;
-        }
-    }
-    
+        copy_backward(d + n, s + n, n);
+
     return dest;
 }
 
